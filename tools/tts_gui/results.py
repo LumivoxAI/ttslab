@@ -1,0 +1,166 @@
+"""Immutable synthesis snapshots and export/comparison helpers for the GUI."""
+
+from __future__ import annotations
+
+import re
+import time
+import uuid
+import tempfile
+from typing import Any
+from pathlib import Path
+from dataclasses import field, dataclass
+from importlib.metadata import version
+
+import tomli_w
+
+from lumivox_ttslab import NormalizationResult, write_wav, measure_loudness, normalize_loudness
+from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
+
+_VERSION = version("lumivox-ttslab")
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """Validated, immutable configuration captured for one synthesis request."""
+
+    ru_path: Path
+    english_path: Path | None = None
+    device: str = "cpu"
+    warmup: bool = True
+    max_chars: int = 600
+    backend: str = "Silero"
+    ru_voice: str = "xenia"
+    en_voice: str = "en_0"
+
+    def __post_init__(self) -> None:
+        if self.ru_voice not in RU_VOICES or self.en_voice not in EN_VOICES:
+            raise ValueError("Выберите голос из списка для каждого языка")
+        if not isinstance(self.ru_path, Path):
+            raise TypeError("ru_path must be a Path")
+        if self.english_path is not None and not isinstance(self.english_path, Path):
+            raise TypeError("english_path must be a Path or None")
+        if not re.fullmatch(r"cpu|cuda(?::[0-9]+)?", self.device):
+            raise ValueError("Устройство (device): cpu, cuda или cuda:N")
+        if not isinstance(self.warmup, bool):
+            raise TypeError("warmup must be a bool")
+        if isinstance(self.max_chars, bool) or not isinstance(self.max_chars, int) or self.max_chars < 1:
+            raise ValueError("max_chars must be a positive integer")
+        if not isinstance(self.backend, str) or not self.backend.strip():
+            raise ValueError("backend must be a non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """An independent immutable record of a successful synthesis run."""
+
+    text: str
+    settings: Settings
+    pcm: bytes
+    sample_rate: int
+    synthesis_s: float
+    setup_s: float | None
+    english_loaded: bool
+    warnings: tuple[str, ...] = ()
+    stem: str = field(default_factory=lambda: f"tts-{time.time_ns()}-{uuid.uuid4().hex[:8]}")
+
+    lufs: float | None = field(init=False)
+
+    def __post_init__(self) -> None:
+        if not self.pcm:
+            raise ValueError("Empty recording")
+        object.__setattr__(self, "lufs", measure_loudness(self.pcm, sample_rate=self.sample_rate))
+
+    @property
+    def duration_s(self) -> float:
+        return len(self.pcm) / 2 / self.sample_rate
+
+    @property
+    def rtf(self) -> float:
+        return self.synthesis_s / self.duration_s
+
+
+def wav(result: Result, pcm: bytes | None = None) -> bytes:
+    """Return mono S16LE WAV bytes using the public library writer."""
+    if pcm is not None and not isinstance(pcm, bytes):
+        raise TypeError("pcm must be bytes or None")
+    # write_wav requires a path; use a named temporary file so all validation
+    # and WAV framing remain owned by the public writer.
+    with tempfile.NamedTemporaryFile() as named:
+        write_wav(named.name, result.pcm if pcm is None else pcm, sample_rate=result.sample_rate)
+        named.seek(0)
+        return named.read()
+
+
+def metadata(result: Result) -> bytes:
+    """Serialize the exact immutable run snapshot as readable UTF-8 TOML."""
+    level = result.lufs
+    document: dict[str, Any] = {
+        "stem": result.stem,
+        "text": result.text,
+        "backend": result.settings.backend,
+        "ttslab_version": _VERSION,
+        "english_loaded": result.english_loaded,
+        "sample_rate": result.sample_rate,
+        "channels": 1,
+        "sample_format": "S16LE",
+        "duration_s": result.duration_s,
+        "synthesis_s": result.synthesis_s,
+        "rtf": result.rtf,
+        "settings": {
+            "ru_path": str(result.settings.ru_path),
+            "device": result.settings.device,
+            "warmup": result.settings.warmup,
+            "max_chars": result.settings.max_chars,
+        },
+    }
+    if result.settings.backend == "Silero":
+        document["model"] = {
+            "ru": "v5_6_ru.pt",
+            "ru_voice": result.settings.ru_voice,
+            "external_preprocessing": False,
+            "native_ru_stress_yo_homographs": True,
+        }
+        if result.english_loaded:
+            document["model"].update(en="v3_en.pt", en_voice=result.settings.en_voice)
+        else:
+            document["settings"]["requested_en_voice"] = result.settings.en_voice
+    if result.settings.english_path is not None:
+        document["settings"]["english_path"] = str(result.settings.english_path)
+    if level is not None:
+        document["lufs"] = level
+    if result.setup_s is not None:
+        document["setup_s"] = result.setup_s
+    if result.warnings:
+        document["warnings"] = list(result.warnings)
+    return tomli_w.dumps(document).encode("utf-8")
+
+
+def match(results: tuple[Result, ...]) -> dict[str, NormalizationResult]:
+    """Attenuate measurable clips to the quietest measured original level."""
+    if not isinstance(results, tuple) or any(not isinstance(item, Result) for item in results):
+        raise TypeError("results must be a tuple of Result instances")
+    stems = [item.stem for item in results]
+    if len(set(stems)) != len(stems):
+        raise ValueError("result stems must be unique")
+    target = min((item.lufs for item in results if item.lufs is not None), default=0.0)
+    matched = {
+        item.stem: normalize_loudness(item.pcm, sample_rate=item.sample_rate, target_lufs=target)
+        if item.lufs is not None
+        else NormalizationResult(item.pcm, None, None, 0.0)
+        for item in results
+    }
+    # Only a binding sample ceiling warrants a second pass, not LUFS histogram rounding.
+    lower = min(
+        (
+            r.output_lufs
+            for r in matched.values()
+            if r.output_lufs is not None and r.input_lufs is not None and r.gain_db < target - r.input_lufs
+        ),
+        default=target,
+    )
+    if lower < target:
+        for item in results:
+            output = matched[item.stem].output_lufs
+            if output is not None and output > lower:
+                matched[item.stem] = normalize_loudness(item.pcm, sample_rate=item.sample_rate, target_lufs=lower)
+    return matched

@@ -1,0 +1,382 @@
+from __future__ import annotations
+
+import time
+import threading
+from typing import Literal
+from pathlib import Path
+from contextlib import suppress
+from collections import OrderedDict
+from dataclasses import field, replace, dataclass
+
+from lumivox_core.logger import Logger
+
+from lumivox_ttslab.silero import SileroTTS
+
+from .results import Result, Settings
+
+Action = Literal["load", "generate", "unload", "all"]
+Slot = Literal["A", "B"]
+_HISTORY_LIMIT = 12
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    owner: str
+    action: Action
+    settings: Settings
+    text: str = ""
+    _cancelled: threading.Event = field(default_factory=threading.Event, compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Snapshot:
+    status: str
+    busy: bool
+    error: str | None
+    loaded: tuple[Settings, ...]
+    vram: str
+    history: tuple[Result, ...]
+    a: str | None
+    b: str | None
+
+
+@dataclass(slots=True)
+class _Instance:
+    settings: Settings
+    model: SileroTTS
+    english_loaded: bool
+    warnings: tuple[str, ...]
+
+
+class Controller:
+    """Serialized owner-scoped lifecycle for the GUI's warm Silero models."""
+
+    def __init__(self, logger: Logger) -> None:
+        self._logger = logger.bind(module="ttslab")
+        self._lock = threading.RLock()
+        self._idle = threading.Condition(self._lock)
+        self._instances: OrderedDict[Settings, _Instance] = OrderedDict()
+        self._estimates: dict[tuple[str, str, bool], int] = {}
+        self._vram = "VRAM · нет данных"
+        self._history: list[Result] = []
+        self._pins: dict[Slot, str | None] = {"A": None, "B": None}
+        self._active: Attempt | None = None
+        self._running = False
+        self._status = "Не загружено"
+        self._error: str | None = None
+        self._shutdown = False
+
+    def claim(self, owner: str, action: Action, settings: Settings, text: str = "") -> Attempt:
+        if action not in ("load", "generate", "unload", "all"):
+            raise ValueError("Неизвестное действие")
+        if action == "generate":
+            if not text.strip():
+                raise ValueError("Введите текст для синтеза")
+            if len(text.strip()) > settings.max_chars:
+                raise ValueError(f"Текст превышает лимит {settings.max_chars} символов")
+        with self._lock:
+            if self._shutdown:
+                raise RuntimeError("Контроллер завершил работу")
+            if self._active is not None:
+                raise RuntimeError("Другое действие уже выполняется")
+            attempt = Attempt(owner, action, settings, text)
+            self._active = attempt
+            self._error = None
+            self._status = {
+                "load": "Загрузка",
+                "generate": "Подготовка синтеза",
+                "unload": "Выгрузка",
+                "all": "Выгрузка",
+            }[action]
+            return attempt
+
+    def execute(self, attempt: Attempt) -> Result | None:
+        with self._lock:
+            if self._active is not attempt or self._shutdown or self._running:
+                return None
+            self._running = True
+        result: Result | None = None
+        try:
+            if attempt.action == "load":
+                self._get_instance(attempt.settings, attempt)
+            elif attempt.action == "generate":
+                instance, setup_s = self._get_instance(attempt.settings, attempt)
+                self._check_cancelled(attempt)
+                with self._lock:
+                    self._status = "Синтез"
+                started = time.monotonic()
+                chunks = []
+                config = attempt.settings
+                if config.device != instance.settings.device:
+                    config = replace(config, device=instance.settings.device)
+                for chunk in instance.model.synthesize(
+                    attempt.text, ru_voice=config.ru_voice, en_voice=config.en_voice
+                ):
+                    self._check_cancelled(attempt)
+                    chunks.append(chunk)
+                pcm = b"".join(chunks)
+                synthesis_s = time.monotonic() - started
+                self._check_cancelled(attempt)
+                if not pcm:
+                    raise ValueError("Синтез не вернул аудио")
+                result = Result(
+                    text=attempt.text,
+                    settings=config,
+                    pcm=pcm,
+                    sample_rate=instance.model.sample_rate,
+                    synthesis_s=synthesis_s,
+                    setup_s=setup_s,
+                    english_loaded=instance.english_loaded,
+                    warnings=instance.warnings,
+                )
+            elif attempt.action == "unload":
+                self._unload(attempt.settings)
+            else:
+                self._unload_all()
+        except Exception as exc:
+            if not attempt._cancelled.is_set():
+                with self._lock:
+                    self._error = self._safe_error(attempt, exc)
+                with suppress(Exception):
+                    self._logger.error("tts_operation_failed", action=attempt.action, kind=type(exc).__name__)
+        finally:
+            self._refresh_vram()
+            with self._lock:
+                if attempt._cancelled.is_set():
+                    result = None
+                    self._error = None
+                    self._status = "Отменено"
+                elif self._error:
+                    self._status = "Ошибка"
+                else:
+                    if result is not None:
+                        self._retain(result)
+                    self._status = "Готово" if self._instances else "Не загружено"
+                self._active = None
+                self._running = False
+                self._idle.notify_all()
+        return result
+
+    def cancel(self, attempt: Attempt) -> None:
+        with self._lock:
+            if self._active is attempt:
+                attempt._cancelled.set()
+                self._status = "Отмена…" if self._running else "Отменено"
+                if not self._running:
+                    self._active = None
+
+    def shutdown(self) -> None:
+        with self._lock:
+            self._shutdown = True
+            if self._active is not None:
+                self._active._cancelled.set()
+                if not self._running:
+                    self._active = None
+            self._status = "Завершение"
+            while self._running:
+                self._idle.wait()
+        self._unload_all()
+
+    def snapshot(self) -> Snapshot:
+        with self._lock:
+            return Snapshot(
+                self._status,
+                self._active is not None,
+                self._error,
+                tuple(instance.settings for instance in self._instances.values()),
+                self._vram,
+                tuple(self._history),
+                self._pins["A"],
+                self._pins["B"],
+            )
+
+    def pin(self, slot: Slot, stem: str) -> None:
+        if slot not in ("A", "B"):
+            raise ValueError("Слот должен быть A или B")
+        with self._lock:
+            if self._pins[slot] == stem:
+                self._pins[slot] = None
+            elif self._pins["B" if slot == "A" else "A"] == stem:
+                raise ValueError("Запись уже закреплена в другом слоте")
+            elif any(result.stem == stem for result in self._history):
+                self._pins[slot] = stem
+            else:
+                raise ValueError("Запись не найдена в истории")
+
+    def remove(self, stem: str) -> None:
+        with self._lock:
+            self._history[:] = [item for item in self._history if item.stem != stem]
+            for slot in ("A", "B"):
+                if self._pins[slot] == stem:
+                    self._pins[slot] = None
+
+    def clear(self) -> None:
+        with self._lock:
+            self._history.clear()
+            self._pins = {"A": None, "B": None}
+
+    def _get_instance(self, settings: Settings, attempt: Attempt) -> tuple[_Instance, float | None]:
+        settings = self._resolve_settings(settings)
+        with self._lock:
+            cached = self._instances.get(settings)
+            if cached is not None:
+                self._instances.move_to_end(settings)
+                return cached, None
+            self._status = "Загрузка и прогрев" if settings.warmup else "Загрузка"
+        self._check_cancelled(attempt)
+        english_loaded = settings.english_path is not None and settings.english_path.is_file()
+        key = (settings.backend, settings.device, english_loaded)
+        estimate = self._estimates.get(key, 0)
+        load = settings if english_loaded else replace(settings, english_path=None)
+        started = time.monotonic()
+        while True:
+            self._check_cancelled(attempt)
+            free_before = self._available(settings.device)
+            if free_before is not None and free_before < estimate and self._evict_oldest(settings.device):
+                continue
+            try:
+                model = self._construct(load)
+                break
+            except Exception as exc:
+                if not self._memory_pressure(exc):
+                    raise
+                if not self._evict_oldest(settings.device):
+                    raise RuntimeError("Недостаточно памяти для загрузки модели") from None
+                self._check_cancelled(attempt)
+        setup_s = time.monotonic() - started
+        warnings = () if english_loaded else ("Английские веса не найдены; английские фрагменты недоступны.",)
+        free_after = self._available(settings.device)
+        if free_before is not None and free_after is not None:
+            self._estimates[key] = max(0, free_before - free_after)
+        instance = _Instance(settings, model, english_loaded, warnings)
+        with self._lock:
+            cancelled = self._shutdown or attempt._cancelled.is_set()
+            if not cancelled:
+                self._instances[settings] = instance
+        if cancelled:
+            model.close()
+            raise RuntimeError("Операция отменена")
+        return instance, setup_s
+
+    @staticmethod
+    def _resolve_settings(settings: Settings) -> Settings:
+        # Voice selection belongs to a request, never to the resident packages.
+        device = settings.device
+        if device == "cuda":
+            import torch
+
+            device = f"cuda:{torch.cuda.current_device()}"
+        return Settings(
+            settings.ru_path, settings.english_path, device, settings.warmup, settings.max_chars, settings.backend
+        )
+
+    def _construct(self, settings: Settings) -> SileroTTS:
+        if settings.backend != "Silero":
+            raise ValueError(f"Неизвестный движок: {settings.backend}")
+        return SileroTTS(
+            settings.ru_path,
+            english_path=settings.english_path,
+            device=settings.device,
+            warmup=settings.warmup,
+            max_chars=settings.max_chars,
+            logger=self._logger,
+        )
+
+    def _available(self, device: str) -> int | None:
+        if device == "cpu":
+            with suppress(OSError):
+                with Path("/proc/meminfo").open() as info:
+                    for line in info:
+                        if line.startswith("MemAvailable:"):
+                            return int(line.split()[1]) * 1024
+            return None
+        memory = self._gpu_memory(device)
+        return memory[0] if memory else None
+
+    def _unload(self, settings: Settings) -> None:
+        settings = self._resolve_settings(settings)
+        with self._lock:
+            instance = self._instances.pop(settings, None)
+        if instance is not None:
+            instance.model.close()
+
+    def _unload_all(self) -> None:
+        with self._lock:
+            instances = tuple(self._instances.values())
+            self._instances.clear()
+        for instance in instances:
+            instance.model.close()
+
+    def _evict_oldest(self, device: str) -> bool:
+        with self._lock:
+            oldest = next((s for s in self._instances if s.device == device), None)
+            if oldest is None:
+                return False
+            instance = self._instances.pop(oldest)
+        instance.model.close()
+        with suppress(Exception):
+            self._logger.warning("tts_model_evicted", device=device)
+        return True
+
+    @staticmethod
+    def _memory_pressure(exc: Exception) -> bool:
+        message = str(exc).casefold()
+        return isinstance(exc, MemoryError) or "out of memory" in message or "не хватает памяти" in message
+
+    @staticmethod
+    def _check_cancelled(attempt: Attempt) -> None:
+        if attempt._cancelled.is_set():
+            raise RuntimeError("Операция отменена")
+
+    def _retain(self, result: Result) -> None:
+        self._history.insert(0, result)
+        if len(self._history) > _HISTORY_LIMIT:
+            # At most two of twelve entries are pinned.
+            oldest = next(item for item in reversed(self._history) if item.stem not in self._pins.values())
+            self._history.remove(oldest)
+
+    @staticmethod
+    def _gpu_memory(device: str) -> tuple[int, int] | None:
+        if device == "cpu":
+            return None
+        try:
+            import torch
+
+            if not torch.cuda.is_available():
+                return None
+            free, total = torch.cuda.mem_get_info(torch.device(device))
+            return int(free), int(total)
+        except Exception:
+            return None
+
+    def _refresh_vram(self) -> None:
+        with self._lock:
+            devices = tuple(instance.settings.device for instance in self._instances.values())
+        device = next((item for item in devices if item.startswith("cuda")), "cuda")
+        memory = self._gpu_memory(device)
+        value = (
+            "Недоступна" if memory is None else f"{(memory[1] - memory[0]) / 2**30:.1f} / {memory[1] / 2**30:.1f} ГиБ"
+        )
+        with self._lock:
+            self._vram = f"VRAM · {device} · {value}"
+
+    @classmethod
+    def _safe_error(cls, attempt: Attempt, exc: Exception) -> str:
+        if cls._memory_pressure(exc):
+            return "Недостаточно памяти для загрузки модели"
+        if isinstance(exc, FileNotFoundError):
+            return "Файл модели не найден. Проверьте путь к весам."
+        if "SHA-256" in str(exc):
+            return "Контрольная сумма SHA-256 весов не совпадает."
+        if "cuda" in str(exc).casefold():
+            return "Проверьте доступность CUDA и номер устройства."
+        if isinstance(exc, ValueError):
+            return "Проверьте текст и параметры модели"
+        if isinstance(exc, RuntimeError) and attempt._cancelled.is_set():
+            return "Операция отменена"
+        return {
+            "load": "Не удалось загрузить модель",
+            "generate": "Не удалось синтезировать текст",
+            "unload": "Не удалось выгрузить модель",
+            "all": "Не удалось выгрузить модели",
+        }[attempt.action]

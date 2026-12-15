@@ -21,22 +21,26 @@ lock_check:
     uv lock --check
 
 fmt:
-    uv run ruff format src/lumivox_ttslab tests
+    uv run ruff format src/lumivox_ttslab tools tests
 
 fmt_check:
-    uv run ruff format --check src/lumivox_ttslab tests
+    uv run ruff format --check src/lumivox_ttslab tools tests
 
 lint:
-    uv run ruff check src/lumivox_ttslab tests
+    uv run ruff check src/lumivox_ttslab tools tests
 
 lint_fix:
-    uv run ruff check --fix src/lumivox_ttslab tests
+    uv run ruff check --fix src/lumivox_ttslab tools tests
 
 typecheck:
     uv run mypy
 
 test:
     uv run pytest
+
+# Compare Silero recordings in a local browser.
+gui *args:
+    uv run --extra silero python -m tools.tts_gui {{args}}
 
 # Measure warm assistant replies; pass --device cpu for the CPU control.
 benchmark *args:

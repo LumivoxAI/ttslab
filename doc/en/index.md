@@ -8,6 +8,8 @@ On Linux with Python 3.13 or 3.14, run this in the consuming uv project. Replace
 uv add '/path/to/ttslab[silero]'
 ```
 
+For interactive A/B listening from the checkout, use the [local comparison tool](development.md#listening-tool).
+
 ## Write a PCM WAV
 
 TTSlab writes complete mono S16LE PCM `bytes` to an uncompressed WAV file.
@@ -83,7 +85,12 @@ before return unless `warmup=False`. Calls are blocking and serialized per insta
 Context exit or idempotent `close()` waits for the current model call and releases
 weights, not the shared CUDA cache or context. Further rendering raises `RuntimeError`;
 construct a new instance to reload.
-Each chunk is a complete Russian (`xenia`) or ASCII Latin (`en_0`) run, mono
+Select voices per call: `tts.synthesize(text, ru_voice="aidar", en_voice="en_7")`.
+`lumivox_ttslab.silero.RU_VOICES` lists `aidar`, `baya`, `kseniya`, `xenia` and
+`eugene`; `EN_VOICES` lists `en_0` through `en_117`. Invalid or random voices
+raise `ValueError` on iteration. Changing voices does not reload weights.
+Warmup uses the defaults, not every speaker.
+Each chunk is a complete Russian (default `xenia`) or ASCII Latin (default `en_0`) run, mono
 S16LE at 24 kHz. Blank input yields nothing. The default limit is 600 trimmed
 characters; output is limited to 60 seconds per request. Missing or omitted
 English weights, unsupported input and lone `ё` trigger spoken Russian notices.

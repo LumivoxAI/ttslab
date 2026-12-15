@@ -21,6 +21,12 @@ just sync
 uv run python -c 'from lumivox_ttslab import write_wav; write_wav("silence.wav", bytes(9600), sample_rate=48000)'
 ```
 
+Run `just gui` to [compare local Silero runs](doc/en/development.md#listening-tool)
+in a browser at `http://127.0.0.1:8080`. The Russian UI, NiceGUI and TOML writer
+are development-only; the library does not play audio.
+Switch among five Russian and 118 English speakers without reloading weights.
+The same choices are available per request via `tts.synthesize(text, ru_voice="aidar", en_voice="en_7")`.
+
 [Development](doc/en/development.md) · [Разработка](doc/ru/development.md) · [Agent skill](doc/llm/lumivox-ttslab/SKILL.md) · [Project guide](AGENTS.md)
 
 Silero consumer setup, supported behavior and model limitations: see the

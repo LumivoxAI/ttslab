@@ -1,0 +1,306 @@
+import json
+import asyncio
+from typing import Literal
+from pathlib import Path
+from functools import partial
+
+from fastapi import Response, HTTPException
+from nicegui import ui, app, run
+from lumivox_core.logger import LoggingConfig, get_logger, shutdown_logging, configure_logging
+
+from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
+
+from .forms import settings, load_phrases
+from .results import Result, Settings, wav, match, metadata
+from .controller import Attempt, Controller
+
+
+def routes(controller: Controller) -> None:
+    # Sync endpoints run in FastAPI's worker pool, never on the display loop.
+    @app.get("/clips/{stem}.{ext}")
+    def download(stem: str, ext: str) -> Response:
+        clip = next((r for r in controller.snapshot().history if r.stem == stem), None)
+        if clip is None or ext not in ("wav", "toml"):
+            raise HTTPException(404)
+        return Response(
+            wav(clip) if ext == "wav" else metadata(clip),
+            media_type="audio/wav" if ext == "wav" else "application/toml",
+            headers={"Content-Disposition": f'attachment; filename="{stem}.{ext}"', "Cache-Control": "no-store"},
+        )
+
+    @app.get("/listen/{stem}")
+    def listen(stem: str, peer: str | None = None) -> Response:
+        clips = {r.stem: r for r in controller.snapshot().history}
+        if stem not in clips or peer == stem or (peer and peer not in clips):
+            raise HTTPException(404)
+        clip = clips[stem]
+        headers = {"Cache-Control": "no-store"}
+        pcm = clip.pcm
+        if peer:
+            adjusted = match((clip, clips[peer]))[stem]
+            pcm = adjusted.pcm
+            level = adjusted.output_lufs
+            headers["X-Match"] = f"{adjusted.gain_db:+.2f} dB / {level:.2f} LUFS" if level is not None else "LUFS n/a"
+        return Response(wav(clip, pcm), media_type="audio/wav", headers=headers)
+
+
+def build_ui(controller: Controller, data: Path, phrases: dict[str, str], devices: dict[str, str]) -> None:
+    client = ui.context.client
+    active: Attempt | None = None
+    defaults = Settings(data / "model/silero/v5_6_ru.pt", data / "model/silero/v3_en.pt")
+    actions: list[ui.button] = []
+    ui.add_css("""
+        .nicegui-content {max-width:1100px;margin:auto;padding:16px;gap:12px}
+        body {background:#f4f6fa;color:#192f45}
+        .q-card {border:1px solid #dce5ee;box-shadow:none;border-radius:14px;gap:8px}
+        .q-btn {text-transform:none;border-radius:8px}
+        .nicegui-content .nicegui-column > div, .playback-info {overflow-wrap:anywhere;max-width:100%}
+        .clip > div, .clip .font-mono {white-space:pre-wrap;overflow-wrap:anywhere}
+        @media (max-width:520px) {audio {flex:0 0 100% !important}}
+        .nicegui-row {gap:8px;align-items:center;max-width:100%}
+        .q-field {max-width:100%;min-width:0}
+        .clip {border-top:1px solid #dae2eb;padding-top:12px}
+        .q-expansion-item {max-width:100%;min-width:0}
+    """)
+
+    def fill(name: str) -> None:
+        if name in phrases:
+            editor.set_value(phrases[name])
+
+    def restore(config: Settings, text: str | None = None) -> None:
+        ru.set_value(str(config.ru_path))
+        en.set_value(str(config.english_path or ""))
+        device.set_value(config.device)
+        ru_voice.set_value(config.ru_voice)
+        en_voice.set_value(config.en_voice)
+        warm.set_value(config.warmup)
+        limit.set_value(config.max_chars)
+        if text is not None:
+            editor.set_value(text)
+        count()
+
+    def count() -> None:
+        n = len(editor.value.strip())
+        counter.set_text(f"{n} / {limit.value or '—'} знаков без крайних пробелов · до 60 с аудио")
+        counter.classes(replace="text-negative" if not n or n > (limit.value or 0) else "text-slate-600")
+
+    def play(stem: str | None = None, sequential: bool = False) -> None:
+        snap = controller.snapshot()
+        other = snap.b if stem == snap.a else snap.a if stem == snap.b else None
+        args = [stem, other if equal.value else None, other if sequential else None]
+        ui.run_javascript(f"window.listen(...{json.dumps(args)})", timeout=3)
+
+    async def submit(
+        action: Literal["generate", "load", "unload", "all"],
+        *,
+        text: str | None = None,
+        autoplay: bool = False,
+        loaded: Settings | None = None,
+    ) -> None:
+        nonlocal active
+        try:
+            config = loaded or settings(
+                data,
+                ru.value,
+                en.value,
+                device.value,
+                warm.value,
+                limit.value,
+                ru_voice=ru_voice.value,
+                en_voice=en_voice.value,
+            )
+            token = controller.claim(client.id, action, config, text if text is not None else editor.value)
+        except (ValueError, RuntimeError) as error:
+            ui.notify(str(error), type="negative")
+            return
+        active = token
+        try:
+            result = await run.io_bound(controller.execute, token)
+            if result is None:
+                controller.cancel(token)
+            elif autoplay and active is token and client.has_socket_connection:
+                play(result.stem)
+        except asyncio.CancelledError:
+            controller.cancel(token)
+            raise
+        finally:
+            if active is token:
+                active = None
+
+    def cancel() -> None:
+        if active is not None:
+            controller.cancel(active)
+
+    async def disconnect() -> None:
+        cancel()
+
+    client.on_disconnect(disconnect)
+    with ui.row().classes("w-full justify-between"):
+        ui.label("TTSlab · Сравнение речи").classes("text-2xl font-semibold")
+        status = ui.label().classes("font-medium")
+    with ui.card().classes("w-full"):
+        ui.select(list(phrases), label="Вставить пример", on_change=lambda e: fill(e.value)).classes("w-full").props(
+            "dense clearable"
+        )
+        editor = ui.textarea("Текст", value=next(iter(phrases.values()))).props("outlined rows=3").classes("w-full")
+        counter = ui.label()
+    with ui.tabs() as tabs:
+        silero = ui.tab("Silero")
+    with ui.tab_panels(tabs, value=silero).classes("w-full rounded-xl"), ui.tab_panel(silero).classes("gap-2"):
+        with ui.row().classes("w-full"):
+            ru_voice = (
+                ui.select(list(RU_VOICES), label="Русский голос", value=defaults.ru_voice)
+                .props("outlined")
+                .classes("grow basis-48")
+            )
+            en_voice = (
+                ui.select(list(EN_VOICES), label="Английский голос", value=defaults.en_voice, with_input=True)
+                .props("outlined input-debounce=0")
+                .classes("grow basis-48")
+            )
+            ui.button("Сбросить", on_click=lambda: restore(defaults)).props("flat")
+        ui.label("Ударения, ё и омографы — автоматически. Числа в тексте могут пропасть.").classes("text-slate-600")
+        with ui.expansion("Технические настройки", icon="tune").classes("w-full"):
+            with ui.row().classes("w-full"):
+                device = ui.select(devices, label="Устройство", value=defaults.device).classes("grow basis-48")
+                limit = ui.number("Лимит знаков", value=defaults.max_chars)
+                warm = ui.checkbox("Прогрев", value=defaults.warmup)
+            memory = ui.label().classes("text-slate-600")
+            ui.label("Моно S16LE, 24 кГц · без внешней обработки текста")
+            ui.label(f"Пути на сервере, относительно {data}")
+            ru = ui.input("Русский · v5_6_ru", value=str(defaults.ru_path)).classes("w-full")
+            en = ui.input("Английский · v3_en (необязательно)", value=str(defaults.english_path)).classes("w-full")
+            with ui.row():
+                actions.append(ui.button("Загрузить", on_click=partial(submit, "load")).props("flat"))
+                models = ui.row()
+        editor.on_value_change(count)
+        limit.on_value_change(count)
+        count()
+        with ui.row():
+            actions.append(
+                ui.button("Создать и слушать", icon="play_arrow", on_click=partial(submit, "generate", autoplay=True))
+            )
+            actions.append(ui.button("Создать", on_click=partial(submit, "generate")).props("outline"))
+            stop = ui.button("Отменить", on_click=cancel, color="negative").props("flat")
+        error_label = ui.label().classes("text-negative")
+
+    def pin(slot: Literal["A", "B"], stem: str) -> None:
+        try:
+            controller.pin(slot, stem)
+        except ValueError as exc:
+            ui.notify(str(exc), type="warning")
+
+    def render_clip(clip: Result, a: str | None, b: str | None) -> None:
+        stem = clip.stem
+        config, text = clip.settings, clip.text
+        with ui.column().classes("clip w-full gap-1"):
+            ui.label(clip.text).classes("text-base font-medium")
+            level = "LUFS недоступны" if clip.lufs is None else f"{clip.lufs:.2f} LUFS"
+            setup = "повторное использование" if clip.setup_s is None else f"подготовка {clip.setup_s:.2f} с"
+            ui.label(
+                f"{config.backend} · {config.ru_voice} / {config.en_voice if clip.english_loaded else 'без EN'} · "
+                f"{config.device} · {clip.duration_s:.2f} с · {clip.sample_rate} Гц · "
+                f"{level} · синтез {clip.synthesis_s:.3f} с · RTF {clip.rtf:.3f} · {setup}"
+            ).classes("text-slate-600")
+            for warning in clip.warnings:
+                ui.label(warning).classes("text-orange-900")
+            with ui.row():
+                ui.button("Слушать", icon="play_arrow", on_click=lambda: play(stem))
+                ui.button("A", on_click=lambda: pin("A", stem)).props("unelevated" if a == stem else "outline")
+                ui.button("B", on_click=lambda: pin("B", stem)).props("unelevated" if b == stem else "outline")
+                for ext in ("wav", "toml"):
+                    ui.link(ext.upper(), f"/clips/{stem}.{ext}").props("download").classes("p-2 font-medium")
+                ui.button("В форму", on_click=lambda: restore(config, text)).props("flat")
+                ui.button("Повторить", on_click=lambda: submit("generate", text=text, loaded=config)).props("flat")
+                ui.button("Удалить", on_click=lambda: controller.remove(stem), color="negative").props("flat")
+            with ui.expansion("Параметры · " + stem).classes("w-full"):
+                ui.label(metadata(clip).decode()).classes("font-mono text-xs")
+
+    with ui.card().classes("w-full"):
+        with ui.row().classes("w-full justify-between"):
+            title = ui.label().classes("text-xl font-semibold")
+            ui.button("Очистить всё", on_click=controller.clear).props("flat")
+        ui.label(
+            "Закрепите A и B в записях. Клавиши A и B работают вне полей ввода. "
+            "При заполнении удаляется старейшая незакреплённая запись."
+        )
+        with ui.row():
+            first = ui.button("Слушать A", on_click=lambda: play(controller.snapshot().a)).classes("listen-A")
+            second = ui.button("Слушать B", on_click=lambda: play(controller.snapshot().b)).classes("listen-B")
+            both = ui.button("A → B", on_click=lambda: play(controller.snapshot().a, True))
+            equal = ui.switch("Выровнять A/B при запуске")
+        with ui.row().classes("w-full"):
+            ui.element("audio").props("controls").classes("w-full flex-1 min-w-0")
+            ui.button("Стоп", icon="stop", on_click=lambda: play()).props("outline")
+        ui.label("Оригиналы · без изменения громкости").classes("playback-info text-slate-600")
+        history = ui.column().classes("w-full")
+
+    last_history: tuple[tuple[str, ...], str | None, str | None] | None = None
+    last_models: tuple[Settings, ...] | None = None
+
+    def refresh() -> None:
+        nonlocal last_history, last_models
+        snap = controller.snapshot()
+        status.set_text(snap.status)
+        error_label.set_text(snap.error or "")
+        error_label.set_visibility(bool(snap.error))
+        memory.set_text(snap.vram)
+        for button in actions:
+            button.set_enabled(not snap.busy)
+        stop.set_visibility(active is not None and snap.busy)
+        if snap.loaded != last_models:
+            last_models = snap.loaded
+            models.clear()
+            with models:
+                for config in snap.loaded:
+                    ui.button(
+                        f"Выгрузить · {config.device} · {config.max_chars}",
+                        on_click=partial(submit, "unload", loaded=config),
+                    ).props("outline").tooltip(str(config))
+                if snap.loaded:
+                    ui.button("Выгрузить все", on_click=partial(submit, "all", loaded=defaults)).props("flat")
+        key = (tuple(r.stem for r in snap.history), snap.a, snap.b)
+        if key == last_history:
+            return
+        last_history = key
+        title.set_text(f"История · {len(snap.history)} / 12")
+        first.set_enabled(bool(snap.a))
+        second.set_enabled(bool(snap.b))
+        both.set_enabled(bool(snap.a and snap.b))
+        equal.set_enabled(bool(snap.a and snap.b))
+        history.clear()
+        with history:
+            for clip in snap.history:
+                render_clip(clip, snap.a, snap.b)
+
+    refresh()
+    ui.timer(0.2, refresh)
+
+
+def run_app(data: Path, port: int) -> None:
+    import torch
+
+    devices = {"cpu": "CPU"}
+    if torch.cuda.is_available():
+        for gpu in range(torch.cuda.device_count()):
+            devices[f"cuda:{gpu}"] = f"GPU {gpu} · {torch.cuda.get_device_name(gpu)}"
+    phrases = load_phrases()
+    script = Path(__file__).with_name("player.js").read_text(encoding="utf-8")
+    configure_logging(LoggingConfig(application="ttslab-gui"))
+    controller = Controller(logger=get_logger(tool="tts_gui"))
+    try:
+        app.config.socket_io_js_transports = ["polling"]
+        app.on_shutdown(controller.shutdown)
+        routes(controller)
+
+        @ui.page("/")
+        def index() -> None:
+            ui.add_body_html(f"<script>{script}</script>")
+            build_ui(controller, data, phrases, devices)
+
+        ui.run(host="127.0.0.1", port=port, title="TTSlab · Сравнение речи", language="ru", reload=False, show=False)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        controller.shutdown()
+        shutdown_logging()

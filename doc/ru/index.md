@@ -8,6 +8,8 @@
 uv add '/path/to/ttslab[silero]'
 ```
 
+Для прослушивания A/B из клона используйте [локальный интерфейс](development.md#прослушивание).
+
 ## Запись PCM в WAV
 
 TTSlab записывает готовый монофонический PCM S16LE (`bytes`) в WAV без сжатия.
@@ -74,9 +76,14 @@ from lumivox_ttslab import write_wav
 
 with SileroTTS(Path(os.environ["SILERO_RU"]), english_path=Path(os.environ["SILERO_EN"]),
                device="cuda", warmup=True) as tts:
-    pcm = b"".join(tts.synthesize("Привет! Hello!"))
+    pcm = b"".join(tts.synthesize("Привет! Hello!", ru_voice="aidar", en_voice="en_7"))
     write_wav("speech.wav", pcm, sample_rate=tts.sample_rate)
 ```
+
+Выбор голоса действует на один вызов и не перезагружает веса. В модуле
+`lumivox_ttslab.silero` список `RU_VOICES` содержит `aidar`, `baya`, `kseniya`,
+`xenia`, `eugene`, а `EN_VOICES` — от `en_0` до `en_117`. Неизвестный голос
+или `random` вызывает `ValueError` при итерации. Прогреваются голоса по умолчанию.
 
 Без GPU используйте `device="cpu"` (по умолчанию). Для `"cuda"` и `"cuda:0"`
 нужны PyTorch с CUDA и совместимый драйвер NVIDIA. Автоперехода на CPU нет.
@@ -86,7 +93,7 @@ with SileroTTS(Path(os.environ["SILERO_RU"]), english_path=Path(os.environ["SILE
 но не общий кеш и контекст CUDA. Дальнейший синтез вызовет `RuntimeError`;
 для повторной загрузки создайте новый экземпляр.
 Синтез блокирующий, по одному вызову модели на экземпляр. Один фрагмент —
-целый отрезок русской речи (`xenia`) или латиницы ASCII (`en_0`), моно S16LE,
+целый отрезок русской речи (по умолчанию `xenia`) или латиницы ASCII (`en_0`), моно S16LE,
 24 кГц. Пустой ввод не даёт звука. Лимиты: по умолчанию 600 символов без
 крайних пробелов, до 60 секунд на запрос. Если английский файл не задан или
 отсутствует, текст не поддерживается или передана только `ё`, прозвучит русское

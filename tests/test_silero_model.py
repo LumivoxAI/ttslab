@@ -28,6 +28,20 @@ def test_bilingual_speech() -> None:
         _check_audio(tts, text)
 
 
+def test_named_voices() -> None:
+    with SileroTTS(RU_MODEL, english_path=EN_MODEL, warmup=False) as tts:
+        samples = {
+            b"".join(tts.synthesize("Добрый день!", ru_voice=v))
+            for v in ("aidar", "baya", "kseniya", "xenia", "eugene")
+        }
+        assert len(samples) == 5 and all(samples)
+        mixed = list(tts.synthesize("Привет! Hello! Пока!", ru_voice="aidar", en_voice="en_117"))
+        assert len(mixed) == 3 and all(mixed)
+        for ru, en in [("en_0", "en_0"), ("aidar", "en_118")]:
+            with pytest.raises(ValueError, match="voice"):
+                list(tts.synthesize("Привет! Hello!", ru_voice=ru, en_voice=en))
+
+
 def test_missing_english_and_input_bounds(tmp_path: Path) -> None:
     tts = SileroTTS(RU_MODEL, english_path=tmp_path / "absent.pt", max_chars=8, warmup=False)
     _check_audio(tts, "  English!  ")

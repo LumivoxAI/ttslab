@@ -80,9 +80,13 @@ constructor runs three probes per loaded voice before returning. `warmup=False`
 skips probes, not loading. Use `with` or call `close()` (safe repeatedly):
 wait for the active run, release weights but not the CUDA context or shared
 cache. Further rendering raises `RuntimeError`; reload via a new instance.
-`synthesize(text)` is a blocking iterator, serialized per model call on
-one instance. Each mono S16LE chunk at 24 kHz is a complete Russian (`xenia`)
-or ASCII Latin (`en_0`) run, not streaming within a run. Blank input yields
+`synthesize(text, ru_voice="xenia", en_voice="en_0")` is a blocking iterator,
+serialized per model call on one instance. Override these keyword defaults per
+request without reloading weights. `lumivox_ttslab.silero` exposes `RU_VOICES`
+(`aidar`, `baya`, `kseniya`, `xenia`, `eugene`) and `EN_VOICES` (`en_0` through
+`en_117`). Invalid names including `random` raise `ValueError` on iteration.
+Only the defaults are warmed. Each mono S16LE chunk at 24 kHz is a complete
+Russian or ASCII Latin run, not streaming within a run. Blank input yields
 nothing. Exceeding `max_chars` after trimming or 60 s of output raises
 `ValueError`. Missing or omitted English weights, unsupported input and lone
 `ё` produce spoken Russian notices. Without supported words, decimal digits
@@ -92,6 +96,24 @@ homographs are automatic but fallible; English has no equivalent switch.
 Model use is governed by Silero Models'
 CC BY-NC-SA 4.0 license, not this package's Apache-2.0 license:
 <https://github.com/snakers4/silero-models>.
+
+## Compare local runs in a browser
+
+From the TTSlab checkout (not an installed wheel), run
+`uv run --extra silero python -m tools.tts_gui --data /path/to/data` and open
+`http://127.0.0.1:8080` (`--port` overrides it). Keep the dev group for NiceGUI,
+tomli-w and loudness. NiceGUI needs writable `/dev/shm` for POSIX semaphores.
+Place the pinned weights in `model/silero/` under the data
+root or set server paths under «Технические настройки». Select CPU (default)
+or an available CUDA GPU there. Both voice selectors stay on the main panel.
+English is optional. Edit `tools/tts_gui/phrases.toml` and restart to add examples
+(`[[phrases]]` with unique `name` and nonblank `text`). Click «Создать» twice;
+verify reuse and pin A and B. Play with A/B keys outside inputs or «A → B».
+Use native controls if autoplay is blocked. Matching only attenuates measurable
+pinned clips for playback. Download WAV and TOML separately and check matching
+stems, original samples, text and settings. TOML contains local paths. This local
+single-user tool shares 12 runs across tabs in memory, evicting the oldest
+unpinned first. Disconnect discards pending output, not an active model call.
 
 ## Write a PCM WAV
 

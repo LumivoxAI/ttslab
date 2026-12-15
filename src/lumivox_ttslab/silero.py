@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
 _RU_SHA256 = "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50b2e"
 _EN_SHA256 = "02b71034d9f13bc4001195017bac9db1c6bb6115e03fea52983e8abcff13b665"
+RU_VOICES: Final = ("aidar", "baya", "kseniya", "xenia", "eugene")
+EN_VOICES: Final = tuple(f"en_{i}" for i in range(118))
 _WORD = re.compile(r"[a-zA-Z]+|[а-яА-ЯёЁ]+")
 _DIGITS = "ноль один два три четыре пять шесть семь восемь девять".split()
 _UNSUPPORTED = "Не могу озвучить этот фрагмент."
@@ -33,7 +35,7 @@ def _phrases(text: str) -> Iterator[tuple[str, str]]:
     start = 0
     speaker = ""
     for match in _WORD.finditer(text):
-        voice = "en_0" if match[0].isascii() else "xenia"
+        voice = "en" if match[0].isascii() else "ru"
         if speaker and voice != speaker:
             yield speaker, text[start : match.start()].strip()
             start = match.start()
@@ -42,7 +44,7 @@ def _phrases(text: str) -> Iterator[tuple[str, str]]:
         yield speaker, text[start:]
     else:
         digits = " ".join(_DIGITS[int(d)] for d in text if d.isdecimal())
-        yield "xenia", digits or _UNSUPPORTED
+        yield "ru", digits or _UNSUPPORTED
 
 
 class _Voice(Protocol):
@@ -142,15 +144,15 @@ class SileroTTS:
             # PackageImporter modules form cycles. Do not flush other users' CUDA cache.
             gc.collect()
 
-    def _render(self, speaker: str, text: str, remaining: int) -> bytes:
+    def _render(self, speaker: str, text: str, remaining: int, *, ru_voice: str = "xenia") -> bytes:
         import torch
 
         model = self._russian
         if model is None:
             raise RuntimeError("SileroTTS is closed")
-        if speaker == "en_0":
+        if speaker.startswith("en_"):
             if self._english is None:
-                speaker, text = "xenia", "Английский голос не установлен."
+                speaker, text = ru_voice, "Английский голос не установлен."
             else:
                 model = self._english
         elif not re.search("[а-яА-Я]", text) or len(text) > self._max_chars:
@@ -165,16 +167,19 @@ class SileroTTS:
             pcm: bytes = audio.mul_(32767).clamp_(-32768, 32767).short().cpu().numpy().tobytes()
             return pcm
 
-    def synthesize(self, text: str) -> Iterator[bytes]:
-        """Yield mono S16LE per completed script run, not incremental model output."""
+    def synthesize(self, text: str, *, ru_voice: str = "xenia", en_voice: str = "en_0") -> Iterator[bytes]:
+        """Yield mono S16LE per script run using named RU_VOICES and EN_VOICES speakers."""
+        if ru_voice not in RU_VOICES or en_voice not in EN_VOICES:
+            raise ValueError("unknown Silero voice for the selected language")
         text = text.strip()
         if not text:
             return
         if len(text) > self._max_chars:
             raise ValueError(f"text exceeds {self._max_chars} characters")
         remaining = 60 * self.sample_rate
-        for speaker, phrase in _phrases(text):
+        for language, phrase in _phrases(text):
+            speaker = en_voice if language == "en" else ru_voice
             with self._lock:
-                pcm = self._render(speaker, phrase, remaining)
+                pcm = self._render(speaker, phrase, remaining, ru_voice=ru_voice)
             remaining -= len(pcm) // 2
             yield pcm
