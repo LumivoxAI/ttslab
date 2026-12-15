@@ -2,9 +2,12 @@
 
 [Русская документация](doc/ru/index.md) · [English documentation](doc/en/index.md)
 
-TTSlab (`lumivox-ttslab`) is an embeddable Python library for text-to-speech.
-It currently writes mono PCM to WAV. Silero TTS is the first planned backend;
-there is no synthesis API or bundled model yet.
+TTSlab (`lumivox-ttslab`) is an embeddable Python text-to-speech library. It
+provides `SileroTTS` as an optional local-inference backend and writes generated
+mono PCM to WAV. Model weights are not bundled or downloaded automatically.
+Silero supports CPU and CUDA. Construction warms available voices by default;
+use a context manager to release them. Run `just benchmark` with both local
+weights for the [assistant latency and VRAM baseline](.agent/research/assistant.md).
 
 From a checkout with uv, just and Python 3.13 or 3.14 on Linux:
 
@@ -14,5 +17,8 @@ uv run python -c 'from lumivox_ttslab import write_wav; write_wav("silence.wav",
 ```
 
 [Development](doc/en/development.md) · [Разработка](doc/ru/development.md) · [Agent skill](doc/llm/lumivox-ttslab/SKILL.md) · [Project guide](AGENTS.md)
+
+Silero consumer setup, supported behavior and model limitations: see the
+[English guide](doc/en/index.md) or [русское руководство](doc/ru/index.md).
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

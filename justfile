@@ -38,6 +38,10 @@ typecheck:
 test:
     uv run pytest
 
+# Measure warm assistant replies; pass --device cpu for the CPU control.
+benchmark *args:
+    uv run --extra silero python benchmarks/assistant.py {{args}}
+
 # Build artifacts without local uv source overrides.
 build:
     uv build --no-sources --out-dir dist

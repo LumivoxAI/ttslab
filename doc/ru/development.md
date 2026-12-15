@@ -13,5 +13,20 @@
 зависимостей обновите также `uv.lock` в отдельном клоне вне workspace.
 
 Команды: `just --list`, `just fmt`, `just lint_fix`, затем `just precommit`
-(проверка lock-файла, формата, линтер, строгий mypy и pytest). `just build`
-собирает wheel и архив исходников без локальных подмен. См. [БЗ](../../AGENTS.md).
+(проверка lock-файла, формата, линтер, строгий mypy и pytest). Обычная
+конфигурация pytest пропускает тесты с локальными моделями. Запустить тест
+Silero с закреплёнными файлами моделей можно так:
+
+```sh
+uv run --extra silero pytest -m model tests/test_silero_model.py
+```
+
+Перед запуском положите закреплённые файлы в
+`../data/model/silero/v5_6_ru.pt` и `../data/model/silero/v3_en.pt` (набор тестов не
+скачивает веса). URL, хеши и лицензию см. в
+[руководстве пользователя](index.md). `just build` собирает wheel и архив
+исходников без локальных подмен. См. [БЗ](../../AGENTS.md).
+
+`just benchmark` измеряет задержки, скорость и память на прогретой CUDA-модели
+и выдаёт JSON. Короткий контроль на CPU: `just benchmark --device cpu --repeats 3`.
+Корень данных задаётся через `--data`. [Методика и результаты](../../.agent/research/assistant.md).

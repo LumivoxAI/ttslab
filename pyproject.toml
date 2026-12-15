@@ -26,6 +26,9 @@ dependencies = [
     "lumivox-core @ git+https://github.com/LumivoxAI/core.git@master",
 ]
 
+[project.optional-dependencies]
+silero = ["torch==2.10.0", "numpy>=2,<3"]
+
 [build-system]
 requires = ["uv_build>=0.12.0,<0.14.0"]
 build-backend = "uv_build"
@@ -60,6 +63,11 @@ files = ["src/lumivox_ttslab", "tests"]
 python_version = "3.13"
 strict = true
 warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["torch", "torch.*"]
+follow_imports = "skip"
+ignore_missing_imports = true
 
 [project.urls]
 Homepage = "https://github.com/LumivoxAI/ttslab"

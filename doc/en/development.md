@@ -13,5 +13,19 @@ Outside it, uv fetches Core from GitHub and pins the resolved master commit in
 changes also update the standalone lock in a checkout outside that workspace.
 
 Use `just --list`, `just fmt`, `just lint_fix`, then `just precommit` (lock,
-format, lint, strict mypy and pytest). `just build` builds the wheel and source
-archive without local source overrides. See the [agent guide](../../AGENTS.md).
+format, lint, strict mypy and pytest). The default pytest configuration excludes
+local-model tests. Exercise Silero against the pinned model artifacts with:
+
+```sh
+uv run --extra silero pytest -m model tests/test_silero_model.py
+```
+
+Before running it, place the pinned files at `../data/model/silero/v5_6_ru.pt`
+and `../data/model/silero/v3_en.pt` (the test suite does not download weights).
+See the [consumer guide](index.md) for upstream URLs, hashes and license.
+`just build` builds the wheel and source archive without local source overrides.
+See the [agent guide](../../AGENTS.md).
+
+Run `just benchmark` for warm CUDA latency, throughput and memory (JSON), or
+`just benchmark --device cpu --repeats 3` for a short CPU control. Pass `--data`
+to change the shared data root. See [method and baseline](../../.agent/research/assistant.md).

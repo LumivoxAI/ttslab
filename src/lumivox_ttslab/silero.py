@@ -1,0 +1,180 @@
+"""Local, blocking Silero speech synthesis. Install the silero extra for inference."""
+
+import gc
+import re
+import hashlib
+from types import TracebackType
+from typing import TYPE_CHECKING, Self, Final, Protocol, cast
+from pathlib import Path
+from threading import Lock
+from contextlib import suppress, nullcontext
+from collections.abc import Iterator
+
+from lumivox_core.logger import Logger
+
+if TYPE_CHECKING:
+    import torch
+
+_RU_SHA256 = "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50b2e"
+_EN_SHA256 = "02b71034d9f13bc4001195017bac9db1c6bb6115e03fea52983e8abcff13b665"
+_WORD = re.compile(r"[a-zA-Z]+|[а-яА-ЯёЁ]+")
+_DIGITS = "ноль один два три четыре пять шесть семь восемь девять".split()
+_UNSUPPORTED = "Не могу озвучить этот фрагмент."
+
+
+class _RussianPart(Protocol):
+    q_model_unpacked: bool
+
+    def unpack_q_model(self) -> None: ...
+
+
+def _phrases(text: str) -> Iterator[tuple[str, str]]:
+    # Keep punctuation with the preceding voice. Script is not language detection.
+    start = 0
+    speaker = ""
+    for match in _WORD.finditer(text):
+        voice = "en_0" if match[0].isascii() else "xenia"
+        if speaker and voice != speaker:
+            yield speaker, text[start : match.start()].strip()
+            start = match.start()
+        speaker = voice
+    if speaker:
+        yield speaker, text[start:]
+    else:
+        digits = " ".join(_DIGITS[int(d)] for d in text if d.isdecimal())
+        yield "xenia", digits or _UNSUPPORTED
+
+
+class _Voice(Protocol):
+    def to(self, device: str) -> None: ...
+
+    def apply_tts(self, *, text: str, speaker: str, sample_rate: int) -> "torch.Tensor": ...
+
+
+def _load(path: Path, digest: str, device: str) -> _Voice:
+    from torch.package import PackageImporter
+
+    with path.open("rb") as file:
+        if hashlib.file_digest(file, "sha256").hexdigest() != digest:
+            raise ValueError("unexpected Silero package SHA-256")
+        file.seek(0)
+        model = PackageImporter(file).load_pickle("tts_models", "model")
+    if digest == _RU_SHA256:
+        # v5_6_ru also disables global JIT profiling in its lazy unpack branch.
+        # Do only the model-local initialization, once, before sharing the voice.
+        for part in cast(list[_RussianPart], model.packages):
+            if not part.q_model_unpacked:
+                part.unpack_q_model()
+                part.q_model_unpacked = True
+    if device != "cpu":
+        model.to(device)
+    return cast(_Voice, model)
+
+
+class SileroTTS:
+    """Load and optionally warm all available voices before returning."""
+
+    sample_rate: Final = 24_000
+
+    def __init__(
+        self,
+        ru_path: str | Path,
+        *,
+        english_path: str | Path | None = None,
+        device: str = "cpu",
+        warmup: bool = True,
+        max_chars: int = 600,
+        logger: Logger | None = None,
+    ) -> None:
+        if max_chars < 1:
+            raise ValueError("max_chars must be positive")
+        self._max_chars = max_chars
+        self._cuda = device != "cpu"
+        self._lock = Lock()
+        self._russian: _Voice | None = None
+        self._english: _Voice | None = None
+        ready = False
+        try:
+            if self._cuda:
+                import torch
+
+                if not re.fullmatch(r"cuda(?::[0-9]+)?", device):
+                    raise ValueError("device must be cpu, cuda or cuda:N")
+                if not torch.cuda.is_available():
+                    raise RuntimeError("CUDA unavailable")
+                index = torch.cuda.current_device() if device == "cuda" else int(device[5:])
+                if index >= torch.cuda.device_count():
+                    raise ValueError("CUDA device unavailable")
+                device = f"cuda:{index}"
+            self._russian = _load(Path(ru_path), _RU_SHA256, device)
+            if english_path is not None and Path(english_path).is_file():
+                self._english = _load(Path(english_path), _EN_SHA256, device)
+            if warmup:
+                # TorchScript profiles and optimizes on successive calls. Exercise
+                # homographs as well as a plain statement before the first turn.
+                for text in ("Я готов открыть замок.", "Готово.", "Открыть замок?"):
+                    self._render("xenia", text, 60 * self.sample_rate)
+                if self._english is not None:
+                    for text in ("Hello.", "All done.", "How can I help?"):
+                        self._render("en_0", text, 60 * self.sample_rate)
+            ready = True
+        finally:
+            if not ready:
+                self.close()
+            if logger is not None:
+                with suppress(Exception):
+                    logger.info("silero_initialized", success=ready)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Wait for the active run and release both packages. Repeated calls are safe."""
+        with self._lock:
+            if self._russian is None:
+                return
+            self._russian = self._english = None
+            # PackageImporter modules form cycles. Do not flush other users' CUDA cache.
+            gc.collect()
+
+    def _render(self, speaker: str, text: str, remaining: int) -> bytes:
+        import torch
+
+        model = self._russian
+        if model is None:
+            raise RuntimeError("SileroTTS is closed")
+        if speaker == "en_0":
+            if self._english is None:
+                speaker, text = "xenia", "Английский голос не установлен."
+            else:
+                model = self._english
+        elif not re.search("[а-яА-Я]", text) or len(text) > self._max_chars:
+            # Silero excludes even standalone ё. Digit expansion can exceed the limit.
+            text = _UNSUPPORTED
+        # CUDA JIT specialization fails on complex tensors (pytorch/pytorch#156814).
+        # The executor flag is thread-local and restored on exit.
+        with torch.inference_mode(), torch.jit.optimized_execution(False) if self._cuda else nullcontext():
+            audio = model.apply_tts(text=text, speaker=speaker, sample_rate=self.sample_rate)
+            if not 0 < audio.numel() <= remaining:
+                raise ValueError("invalid synthesized duration")
+            pcm: bytes = audio.mul_(32767).clamp_(-32768, 32767).short().cpu().numpy().tobytes()
+            return pcm
+
+    def synthesize(self, text: str) -> Iterator[bytes]:
+        """Yield mono S16LE per completed script run, not incremental model output."""
+        text = text.strip()
+        if not text:
+            return
+        if len(text) > self._max_chars:
+            raise ValueError(f"text exceeds {self._max_chars} characters")
+        remaining = 60 * self.sample_rate
+        for speaker, phrase in _phrases(text):
+            with self._lock:
+                pcm = self._render(speaker, phrase, remaining)
+            remaining -= len(pcm) // 2
+            yield pcm
