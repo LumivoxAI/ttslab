@@ -1,0 +1,46 @@
+# Repository development workflows.
+
+default:
+    @just --list
+
+# Create or synchronize the workspace without optional model extras.
+postclone:
+    cd "$(uv workspace dir)" && uv venv --allow-existing --python /usr/bin/python3 --system-site-packages
+    uv sync --python /usr/bin/python3 --all-packages --all-groups
+
+# Synchronize the default project and development dependencies.
+sync:
+    uv sync
+
+# Resolve and update the committed dependency lockfile.
+lock:
+    uv lock
+
+# Verify that the lockfile matches pyproject.toml.
+lock_check:
+    uv lock --check
+
+fmt:
+    uv run ruff format src/lumivox_ttslab tests
+
+fmt_check:
+    uv run ruff format --check src/lumivox_ttslab tests
+
+lint:
+    uv run ruff check src/lumivox_ttslab tests
+
+lint_fix:
+    uv run ruff check --fix src/lumivox_ttslab tests
+
+typecheck:
+    uv run mypy
+
+test:
+    uv run pytest
+
+# Build artifacts without local uv source overrides.
+build:
+    uv build --no-sources --out-dir dist
+
+# Run the fast, required checks before creating a commit.
+precommit: lock_check fmt_check lint typecheck test

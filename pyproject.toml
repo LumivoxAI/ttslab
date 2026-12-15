@@ -1,0 +1,68 @@
+[project]
+name = "lumivox-ttslab"
+version = "0.1.0"
+description = "Embeddable text-to-speech components"
+authors = [
+    {name = "ReanGD", email = "reangd@gmail.com"},
+]
+requires-python = ">=3.13,<3.15"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["audio", "speech-synthesis", "text-to-speech"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Multimedia :: Sound/Audio",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Typing :: Typed",
+]
+dependencies = [
+    "lumivox-core @ git+https://github.com/LumivoxAI/core.git@master",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.18,<2",
+    "pytest>=9,<10",
+    "ruff>=0.14,<0.15",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not model'"
+markers = ["model: requires pinned local model artifacts and synthesis fixtures"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.ruff.lint.isort]
+length-sort = true
+
+[tool.mypy]
+files = ["src/lumivox_ttslab", "tests"]
+python_version = "3.13"
+strict = true
+warn_unreachable = true
+
+[project.urls]
+Homepage = "https://github.com/LumivoxAI/ttslab"
+Documentation = "https://github.com/LumivoxAI/ttslab"
+Issues = "https://github.com/LumivoxAI/ttslab/issues"
+Source = "https://github.com/LumivoxAI/ttslab"
