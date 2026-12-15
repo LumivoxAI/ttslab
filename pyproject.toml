@@ -27,6 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+loudness = ["loudness==0.2.0", "numpy>=2,<3"]
 silero = ["torch==2.10.0", "numpy>=2,<3"]
 
 [build-system]
@@ -35,6 +36,8 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "loudness==0.2.0",
+    "numpy>=2,<3",
     "mypy>=1.18,<2",
     "pytest>=9,<10",
     "ruff>=0.14,<0.15",
@@ -67,6 +70,10 @@ warn_unreachable = true
 [[tool.mypy.overrides]]
 module = ["torch", "torch.*"]
 follow_imports = "skip"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "loudness"
 ignore_missing_imports = true
 
 [project.urls]

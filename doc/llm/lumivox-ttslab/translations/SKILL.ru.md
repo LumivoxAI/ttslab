@@ -1,6 +1,6 @@
 ---
 name: lumivox-ttslab
-description: Установка lumivox-ttslab, синтез локальными моделями Silero или запись PCM в WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
+description: Установка lumivox-ttslab, синтез локальными моделями Silero, измерение и нормализация громкости готового PCM или запись WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
 ---
 
 # TTSlab
@@ -10,6 +10,41 @@ description: Установка lumivox-ttslab, синтез локальным�
 ```sh
 uv add '/path/to/ttslab[silero]'
 ```
+
+## Измерение и выравнивание громкости готовых записей
+
+Установите `uv add '/path/to/ttslab[loudness]'` (NumPy и нативный wheel
+`loudness`, без модели). Для обоих дополнений укажите `[silero,loudness]`.
+Без дополнения измерение полного блока вызывает `ImportError`. Передавайте
+целую запись моно S16LE (`bytes`) и фактическую целую частоту от 8000 до
+96000 Гц, кратную 10. Не буферизуйте живой ответ и не выравнивайте фрагменты.
+Синтез и запись WAV сами громкость не меняют.
+
+```python
+import math
+import struct
+from lumivox_ttslab import measure_loudness, normalize_loudness
+
+pcm = b"".join(struct.pack("<h", round(3276.8 * math.sin(math.tau * i / 24))) for i in range(24000))
+level = measure_loudness(pcm, sample_rate=24000)
+assert level is not None and abs(level + 23) < 0.15
+result = normalize_loudness(pcm, sample_rate=24000, target_lufs=-26)
+assert result.output_lufs is not None and abs(result.output_lufs + 26) < 0.2
+assert result.input_lufs == level and result.gain_db < 0 and len(result.pcm) == len(pcm)
+```
+
+Интегральная громкость по BS.1770 — `float` в LUFS. Для пустого ввода, записей
+короче 400 мс, тишины и сигнала ниже порога измерения результат — `None`,
+нормализация оставляет запись без изменений. Нечётное число байтов, неверная
+частота, бесконечность, NaN или `bool` вместо цели вызывают `ValueError`.
+Явно задайте конечную цель; для сравнения выберите минимум измеренных уровней.
+Неизменяемый `NormalizationResult` содержит PCM той же длины и частоты, исходные
+и повторно измеренные выходные LUFS (возможен `None`), постоянное усиление в дБ
+до округления к ближайшему целому, при равенстве — к чётному. Компрессии нет.
+Усиление ограничено +12 дБ, ниже −50 LUFS оно запрещено. При необходимости
+измеримая запись ослабляется до пика отсчётов ≤ −1 dBFS. Это не гарантия true peak.
+Проверяйте достигнутый уровень: ограничения, квантование и порог измерения
+могут помешать точному совпадению.
 
 ## Синтез с локальными весами Silero
 

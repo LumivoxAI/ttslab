@@ -12,6 +12,9 @@
 `just lock` и `just lock_check` работают с активным workspace. При изменении
 зависимостей обновите также `uv.lock` в отдельном клоне вне workspace.
 
+В группу dev входят зависимости для автономных тестов громкости.
+Запуск без весов моделей: `uv run pytest tests/test_loudness.py`.
+
 Команды: `just --list`, `just fmt`, `just lint_fix`, затем `just precommit`
 (проверка lock-файла, формата, линтер, строгий mypy и pytest). Обычная
 конфигурация pytest пропускает тесты с локальными моделями. Запустить тест

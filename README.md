@@ -9,6 +9,11 @@ Silero supports CPU and CUDA. Construction warms available voices by default;
 use a context manager to release them. Run `just benchmark` with both local
 weights for the [assistant latency and VRAM baseline](.agent/research/assistant.md).
 
+The optional `[loudness]` extra provides `measure_loudness` and
+`normalize_loudness` for complete mono S16LE recordings without a model.
+[Match recordings](doc/en/index.md#measure-and-match-completed-recordings)
+with one peak-bounded gain; synthesis and WAV writing stay unchanged.
+
 From a checkout with uv, just and Python 3.13 or 3.14 on Linux:
 
 ```sh

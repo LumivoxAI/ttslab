@@ -12,6 +12,9 @@ Outside it, uv fetches Core from GitHub and pins the resolved master commit in
 `just lock` and `just lock_check` target the active workspace. For dependency
 changes also update the standalone lock in a checkout outside that workspace.
 
+The dev group includes the optional loudness dependencies for offline tests.
+Run `uv run pytest tests/test_loudness.py` without model weights.
+
 Use `just --list`, `just fmt`, `just lint_fix`, then `just precommit` (lock,
 format, lint, strict mypy and pytest). The default pytest configuration excludes
 local-model tests. Exercise Silero against the pinned model artifacts with:
