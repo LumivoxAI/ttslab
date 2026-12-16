@@ -29,7 +29,12 @@ The same choices are available per request via `tts.synthesize(text, ru_voice="a
 
 [Development](doc/en/development.md) · [Разработка](doc/ru/development.md) · [Agent skill](doc/llm/lumivox-ttslab/SKILL.md) · [Project guide](AGENTS.md)
 
-Silero consumer setup, supported behavior and model limitations: see the
+Silero and Qwen consumer setup, supported behavior and model limitations: see the
 [English guide](doc/en/index.md) or [русское руководство](doc/ru/index.md).
+
+The independent `[qwen]` extra adds [Russian Qwen3-TTS streaming](doc/en/index.md#stream-russian-speech-with-qwen3-tts)
+on CUDA. Pass a complete phrase and a local voice reference to `QwenTTS`;
+consume 24 kHz mono S16LE blocks as they arrive. Set `HF_HUB_OFFLINE=1` before
+starting Python. No playback or incremental text input.
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

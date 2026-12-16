@@ -30,6 +30,20 @@ uv run --extra silero pytest -m model tests/test_silero_model.py
 [руководстве пользователя](index.md). `just build` собирает wheel и архив
 исходников без локальных подмен. См. [БЗ](../../AGENTS.md).
 
+## Тест Qwen на CUDA
+
+[Настройте Qwen](index.md#потоковый-синтез-русской-речи-с-qwen3-tts). В каталоге
+`TTSLAB_DATA` (по умолчанию `../data` относительно клона) положите снимок в
+`model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stress-cf/c16b3af3db3095120efc1ebb73f6522442bcb3b1/`,
+а закреплённые частные `data.wav` и `data.lab` — в `reference/yuliya_gorokhova_v2_short/`.
+Workspace Lumivox исключает `onnxruntime`, но Qwen импортирует его даже для 12 Гц.
+Только в этом workspace подключите GPU-вариант, как ниже. В отдельном клоне
+уберите `--with onnxruntime-gpu==1.25.1`, чтобы не ставить два варианта одного модуля.
+
+```sh
+HF_HUB_OFFLINE=1 uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qwen_model.py
+```
+
 ## Прослушивание
 
 В клоне запустите `just gui` (`uv run --extra silero python -m tools.tts_gui`)

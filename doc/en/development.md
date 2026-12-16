@@ -29,6 +29,20 @@ See the [consumer guide](index.md) for upstream URLs, hashes and license.
 `just build` builds the wheel and source archive without local source overrides.
 See the [agent guide](../../AGENTS.md).
 
+## Qwen CUDA test
+
+Use the [Qwen setup](index.md#stream-russian-speech-with-qwen3-tts). Under
+`TTSLAB_DATA` (default: `../data` relative to the checkout) place the snapshot
+in `model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stress-cf/c16b3af3db3095120efc1ebb73f6522442bcb3b1/`
+and the pinned private `data.wav` and `data.lab` in `reference/yuliya_gorokhova_v2_short/`.
+The Lumivox workspace suppresses `onnxruntime`; Qwen imports it even for 12 Hz.
+Use the GPU provider below **only in this workspace**. In standalone installs
+omit `--with onnxruntime-gpu==1.25.1` to avoid two providers of the same module.
+
+```sh
+HF_HUB_OFFLINE=1 uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qwen_model.py
+```
+
 ## Listening tool
 
 Run `just gui` (`uv run --extra silero python -m tools.tts_gui`) in the checkout
