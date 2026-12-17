@@ -41,7 +41,9 @@ test:
 # Compare local Silero and Qwen recordings in a browser.
 [continue]
 gui *args:
-    uv run --extra silero --extra qwen python -m tools.tts_gui {{args}}
+    # The Lumivox workspace suppresses the standalone CPU ONNX package.
+    ort=''; if [ "$(uv workspace dir)" != "$PWD" ]; then ort='--with onnxruntime-gpu==1.25.1'; fi; \
+        uv run --extra silero --extra qwen --extra normalize --extra accent $ort python -m tools.tts_gui {{args}}
 
 # Measure warm assistant replies; pass --device cpu for the CPU control.
 benchmark *args:

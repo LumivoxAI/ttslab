@@ -29,6 +29,9 @@ dependencies = [
 [project.optional-dependencies]
 accent = ["ruaccent==2.0.0", "onnxruntime==1.25.1"]
 loudness = ["loudness==0.2.0", "numpy>=2,<3"]
+normalize = [
+    "normnorm @ https://github.com/usunrise88/NormNorm/releases/download/v0.2.1/normnorm-0.2.1-cp312-abi3-manylinux_2_34_x86_64.whl#sha256=dcf089b354bb9e97a763554749db234272b7f7c46f29c00742d01bfdd265e644 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 qwen = [
     "faster-qwen3-tts==0.5.4",
     "qwen-tts-hf==0.1.1.post1",
@@ -86,7 +89,7 @@ follow_imports = "skip"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["loudness", "ruaccent"]
+module = ["loudness", "normnorm", "ruaccent"]
 ignore_missing_imports = true
 
 [project.urls]

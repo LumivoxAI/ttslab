@@ -1,6 +1,6 @@
 ---
 name: lumivox-ttslab
-description: Install lumivox-ttslab, mark Russian stress with RUAccent, synthesize with Silero or stream Russian Qwen3-TTS from local weights, measure or normalize completed PCM loudness, or write WAV files in Python. Not for speech recognition or device playback.
+description: Install lumivox-ttslab, normalize Russian text with NormNorm, mark stress with RUAccent, synthesize with Silero or stream Russian Qwen3-TTS from local weights, measure or normalize completed PCM loudness, or write WAV files in Python. Not for speech recognition or device playback.
 ---
 
 # TTSlab
@@ -123,6 +123,35 @@ before rounding to nearest, ties to even. No compression. Boost is capped at
 to keep sample peaks ≤ −1 dBFS, not a true-peak guarantee. Check the achieved
 level: limits, quantization and gating can prevent an exact match.
 
+## Normalize Russian text
+
+Install `uv add '/path/to/ttslab[normalize]'`. This uses
+[NormNorm 0.2.1](https://github.com/usunrise88/NormNorm), a GitHub
+wheel for Linux x86_64 with glibc 2.34+. It needs no model weights and performs
+no downloads. Only the separate accent stage restores contextual ё.
+Both stages are optional and off by default.
+
+```python
+from lumivox_ttslab.normalization import RussianNormalizer
+
+normalizer = RussianNormalizer()
+result = normalizer.prepare("Встреча 12.05 в 14:30, температура +5 °C.")
+assert result.original == "Встреча 12.05 в 14:30, температура +5 °C."
+assert normalizer.prepare("2 + 2").normalized == "два плюс два"
+assert normalizer.prepare("+5 °C").normalized == "плюс пять градусов Цельсия"
+assert normalizer.prepare("C++").normalized == "C++"
+print(result.normalized)
+```
+
+`NormalizedText` is frozen, preserving exact `.original` and `.normalized`
+strings, including manual stress. Reuse one normalizer. Check ambiguous units,
+addresses and case endings; `C++` stays literal with no spoken-form guarantee.
+With `[normalize,accent]`, use `accent.prepare(result)` after loading `accent`
+as below. This keeps the written original. Pass the final `AccentedText` to
+Silero to disable native stress/ё/homograph prediction. To bypass either stage,
+pass the original string to the accentor or `result.normalized` to Silero.
+For Qwen use plain text without external stress marks, not `AccentedText`.
+
 ## Prepare Russian pronunciation
 
 Use local [RUAccent Small](https://huggingface.co/ruaccent/accentuator-v2) (MIT)
@@ -222,10 +251,18 @@ CC BY-NC-SA 4.0 license, not this package's Apache-2.0 license:
 
 From the TTSlab checkout (not an installed wheel), run
 `just gui --data /path/to/data` (just 1.54+) or
-`uv run --extra silero --extra qwen python -m tools.tts_gui --data /path/to/data` and open
-`http://127.0.0.1:8080` (`--port` overrides it). Keep the dev group for NiceGUI,
-tomli-w and loudness. NiceGUI needs writable `/dev/shm` for POSIX semaphores.
+`uv run --extra silero --extra qwen --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui --data /path/to/data` and open
+`http://127.0.0.1:8080` (`--port` overrides it). Omit the ONNX `--with` outside
+the Lumivox workspace. Keep the dev group for NiceGUI, tomli-w and loudness.
+NiceGUI needs writable `/dev/shm` for POSIX semaphores.
 Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.
+The global «Нормализовать текст» checkbox applies to Silero and Qwen, off by
+default. The independent «Расставлять ударения и ё» checkbox is off by default
+and applies only to Silero. Click «Обновить предпросмотр» to see «Исходный»,
+«Нормализованный» and «С ударениями» without loading TTS or creating audio/history.
+Only enabled stages run. Missing optional dependencies or accent artifacts show
+an error, never a fallback. Generation and replay use the same pipeline and
+snapshot effective input. Qwen receives normalized text but no external stress.
 Place the pinned weights in `model/silero/` under the data
 root or set server paths under «Технические настройки». Select CPU (default)
 or an available CUDA GPU there. Both voice selectors stay on the main panel.

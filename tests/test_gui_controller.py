@@ -4,6 +4,7 @@ import tomllib
 import threading
 from typing import cast
 from pathlib import Path
+from dataclasses import replace
 from unittest.mock import Mock
 from collections.abc import Iterator
 
@@ -12,6 +13,7 @@ from lumivox_core.logger import Logger
 
 from tools.tts_gui import controller
 from lumivox_ttslab.qwen import QwenGeneration
+from lumivox_ttslab.accent import AccentedText
 from lumivox_ttslab.silero import SileroTTS
 from tools.tts_gui.results import Config, Result, Settings, QwenSettings, metadata
 
@@ -40,10 +42,10 @@ class FakeSilero:
             self.failures_remaining[self.backend] = remaining - 1
             raise RuntimeError("CUDA out of memory")
         self.closed = False
-        self.calls: list[str] = []
+        self.calls: list[str | AccentedText] = []
         self.instances.append(self)
 
-    def synthesize(self, text: str, *, ru_voice: str, en_voice: str) -> Iterator[bytes]:
+    def synthesize(self, text: str | AccentedText, *, ru_voice: str, en_voice: str) -> Iterator[bytes]:
         self.calls.append(text)
         if self.failure_message is not None:
             raise RuntimeError(self.failure_message)
@@ -89,6 +91,34 @@ def run(
     return attempt, ctl.execute(attempt)
 
 
+@pytest.mark.model
+def test_preview_and_synthesis_share_preparation_without_loading_tts(
+    fake_silero: type[FakeSilero], ctl: controller.Controller, settings: Settings
+) -> None:
+    text = "Таймер на 22 минуты."
+    configured = replace(settings, normalize_text=True, accent_text=True)
+    normalized, marked = ctl.prepare(text, normalize=True, accent=True)
+    assert marked and marked.original == text and "две" in normalized and "+" in marked.marked
+    assert fake_silero.instances == []
+    _, result = run(ctl, "generate", configured, text)
+    assert result and result.text == text
+    assert fake_silero.instances[0].calls == [marked]
+    assert tomllib.loads(metadata(result).decode())["text_preparation"] == {
+        "normalize": True,
+        "accent": True,
+        "normalized": normalized,
+        "accented": marked.marked,
+    }
+    _, raw = run(ctl, "generate", settings, text)
+    assert raw and raw.setup_s is None and fake_silero.instances[0].calls[-1] == text
+
+
+def test_preview_reports_missing_accent_weights(tmp_path: Path) -> None:
+    ctl = controller.Controller(Mock(spec=Logger), tmp_path)
+    with pytest.raises(RuntimeError, match="локальные веса RUAccent Small"):
+        ctl.prepare("Исходный", normalize=False, accent=True)
+
+
 def test_model_reused_for_preload_and_generation(
     fake_silero: type[FakeSilero], ctl: controller.Controller, settings: Settings
 ) -> None:
@@ -108,8 +138,6 @@ def test_model_reused_for_preload_and_generation(
 def test_voice_switch_reuses_weights_and_preserves_original(
     fake_silero: type[FakeSilero], ctl: controller.Controller, settings: Settings
 ) -> None:
-    from dataclasses import replace
-
     _, first = run(ctl, "generate", settings, "Тест")
     changed = replace(settings, ru_voice="aidar", en_voice="en_117")
     _, second = run(ctl, "generate", changed, "Тест")
@@ -298,8 +326,6 @@ def test_generate_validation_is_not_truncated(ctl: controller.Controller, settin
 
 
 def test_qwen_stream_lifecycle(ctl: controller.Controller, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from dataclasses import replace
-
     config = QwenSettings(tmp_path, tmp_path / "voice", device="cuda:0")
     run(ctl, "load", config)
     assert "data.lab" in (ctl.snapshot().error or "")

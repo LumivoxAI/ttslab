@@ -52,6 +52,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
     active: Attempt | None = None
     defaults = Settings(data / "model/silero/v5_6_ru.pt", data / "model/silero/v3_en.pt")
     actions: list[ui.button] = []
+    preview_revision = 0
     ui.add_css("""
         .nicegui-content {max-width:1100px;margin:auto;padding:16px;gap:12px}
         body {background:#f4f6fa;color:#192f45}
@@ -83,6 +84,8 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
 
     def restore(config: Config, text: str | None = None, generation: QwenGeneration | None = None) -> None:
         backend.set_value(config.backend)
+        normalize_text.set_value(config.normalize_text)
+        accent_text.set_value(config.accent_text if isinstance(config, Settings) else False)
         if isinstance(config, QwenSettings):
             model.set_value(str(config.model_path))
             reference.set_value(config.reference.name)
@@ -119,7 +122,14 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
     def selected() -> Config:
         if backend.value == "Qwen":
             return qwen_settings(
-                data, model.value, reference.value, frames.value, full.value, q_warm.value, q_limit.value
+                data,
+                model.value,
+                reference.value,
+                frames.value,
+                full.value,
+                q_warm.value,
+                q_limit.value,
+                normalize_text=normalize_text.value,
             )
         return settings(
             data,
@@ -130,7 +140,37 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             limit.value,
             ru_voice=ru_voice.value,
             en_voice=en_voice.value,
+            normalize_text=normalize_text.value,
+            accent_text=accent_text.value,
         )
+
+    def reset_preview() -> None:
+        nonlocal preview_revision
+        preview_revision += 1
+        preview_fields["Исходный"].set_text(editor.value)
+        preview_fields["Нормализованный"].set_text("—")
+        preview_fields["С ударениями"].set_text("—")
+        preview_error.set_text("")
+
+    async def preview() -> None:
+        reset_preview()
+        revision = preview_revision
+        try:
+            result = await run.io_bound(
+                controller.prepare,
+                editor.value,
+                normalize=normalize_text.value,
+                accent=backend.value == "Silero" and accent_text.value,
+            )
+        except (ValueError, RuntimeError, OSError, ImportError) as error:
+            if revision == preview_revision:
+                preview_error.set_text(str(error) or "Не удалось подготовить текст")
+            return
+        if revision != preview_revision or result is None:
+            return
+        normalized, accented = result
+        preview_fields["Нормализованный"].set_text(normalized)
+        preview_fields["С ударениями"].set_text(accented.marked if accented else "—")
 
     def selected_generation() -> QwenGeneration:
         try:
@@ -209,6 +249,20 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         editor = ui.textarea("Текст", value=next(iter(phrases.values()))).props("outlined rows=3").classes("w-full")
         counter = ui.label()
     backend = ui.toggle(["Silero", "Qwen"], value="Silero")
+    with ui.card().classes("w-full"):
+        with ui.row():
+            normalize_text = ui.checkbox("Нормализовать текст", value=False)
+            accent_text = ui.checkbox("Расставлять ударения и ё", value=False)
+            accent_text.bind_enabled_from(backend, "value", backward=lambda value: value == "Silero")
+        ui.label("Предпросмотр подготовки")
+        preview_fields: dict[str, ui.label] = {}
+        for name in ("Исходный", "Нормализованный", "С ударениями"):
+            with ui.column().classes("w-full gap-0"):
+                ui.label(name).classes("font-medium")
+                preview_fields[name] = ui.label().classes("font-mono text-sm whitespace-pre-wrap")
+        preview_error = ui.label().classes("text-negative")
+        ui.button("Обновить предпросмотр", on_click=preview).props("outline")
+
     with ui.card().classes("w-full").bind_visibility_from(backend, "value", value="Silero"):
         with ui.row().classes("w-full"):
             ru_voice = (
@@ -222,7 +276,9 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                 .classes("grow basis-48")
             )
             ui.button("Сбросить", on_click=lambda: restore(defaults)).props("flat")
-        ui.label("Ударения, ё и омографы — автоматически. Числа в тексте могут пропасть.").classes("text-slate-600")
+        ui.label("Без нормализации числа могут пропасть. Без внешних ударений их расставляет Silero.").classes(
+            "text-slate-600"
+        )
         with ui.expansion("Технические настройки", icon="tune").classes("w-full"):
             with ui.row().classes("w-full"):
                 device = ui.select(devices, label="Устройство", value=defaults.device).classes("grow basis-48")
@@ -267,7 +323,25 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             memory = ui.label().classes("text-slate-600")
             models = ui.row()
         editor.on_value_change(count)
-        controls = (backend, reference, frames, full, q_limit, q_warm, model, ru_voice, en_voice, device, warm, ru, en)
+        for source in (editor, backend, normalize_text, accent_text):
+            source.on_value_change(reset_preview)
+        controls = (
+            backend,
+            normalize_text,
+            accent_text,
+            reference,
+            frames,
+            full,
+            q_limit,
+            q_warm,
+            model,
+            ru_voice,
+            en_voice,
+            device,
+            warm,
+            ru,
+            en,
+        )
         for control in (*controls, limit):
             control.on_value_change(switch)
         count()
@@ -310,6 +384,13 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             ).classes("text-slate-600")
             for warning in clip.warnings:
                 ui.label(warning).classes("text-orange-900")
+            if clip.normalized_text is not None or clip.accented_text is not None:
+                with ui.expansion("Подготовленный текст"):
+                    ui.label("Нормализованный").classes("font-medium")
+                    ui.label(clip.normalized_text or clip.text).classes("font-mono whitespace-pre-wrap")
+                    if clip.accented_text is not None:
+                        ui.label("С ударениями").classes("font-medium")
+                        ui.label(clip.accented_text).classes("font-mono whitespace-pre-wrap")
             with ui.row():
                 ui.button("Слушать", icon="play_arrow", on_click=lambda: play(stem))
                 ui.button("A", on_click=lambda: pin("A", stem)).props("unelevated" if a == stem else "outline")
@@ -390,6 +471,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                 render_clip(clip, snap.a, snap.b)
 
     refresh()
+    reset_preview()
     ui.timer(0.2, refresh)
 
 
@@ -403,7 +485,7 @@ def run_app(data: Path, port: int) -> None:
     phrases = load_phrases()
     script = Path(__file__).with_name("player.js").read_text(encoding="utf-8")
     configure_logging(LoggingConfig(application="ttslab-gui"))
-    controller = Controller(logger=get_logger(tool="tts_gui"))
+    controller = Controller(logger=get_logger(tool="tts_gui"), data=data)
 
     def stop() -> None:
         controller.request_shutdown()

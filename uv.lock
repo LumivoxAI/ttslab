@@ -1060,6 +1060,9 @@ loudness = [
     { name = "loudness" },
     { name = "numpy" },
 ]
+normalize = [
+    { name = "normnorm", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+]
 qwen = [
     { name = "faster-qwen3-tts" },
     { name = "numpy" },
@@ -1090,6 +1093,7 @@ requires-dist = [
     { name = "faster-qwen3-tts", marker = "extra == 'qwen'", specifier = "==0.5.4" },
     { name = "loudness", marker = "extra == 'loudness'", specifier = "==0.2.0" },
     { name = "lumivox-core", git = "https://github.com/LumivoxAI/core.git?rev=master" },
+    { name = "normnorm", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'normalize'", url = "https://github.com/usunrise88/NormNorm/releases/download/v0.2.1/normnorm-0.2.1-cp312-abi3-manylinux_2_34_x86_64.whl" },
     { name = "numpy", marker = "extra == 'loudness'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'qwen'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'silero'", specifier = ">=2,<3" },
@@ -1102,7 +1106,7 @@ requires-dist = [
     { name = "torchaudio", marker = "extra == 'qwen'", specifier = "==2.10.0" },
     { name = "transformers", marker = "extra == 'qwen'", specifier = "==5.15.1" },
 ]
-provides-extras = ["accent", "loudness", "qwen", "silero"]
+provides-extras = ["accent", "loudness", "normalize", "qwen", "silero"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1461,6 +1465,14 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a2/12/c828f10876175caf4b08f4e84795c5c44bb778af0303fc231944e78060d6/nicegui-3.19.0.tar.gz", hash = "sha256:d19c7eb181610fa9c8e3ee8e452261fcbcd9c495c9d66467c99d05f9d3229484", size = 21514299, upload-time = "2026-11-02T16:50:41.479Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/bd/4c/eab6b31f1f9e84944b6733c4ba597e2a957afab8ca8af5f39ad484fa3e50/nicegui-3.19.0-py3-none-any.whl", hash = "sha256:f0d0ed7485805051d7d039372615a18f08122aeaa30cf030e01471cb9e63725f", size = 8587426, upload-time = "2026-11-02T16:50:37.778Z" },
+]
+
+[[package]]
+name = "normnorm"
+version = "0.2.1"
+source = { url = "https://github.com/usunrise88/NormNorm/releases/download/v0.2.1/normnorm-0.2.1-cp312-abi3-manylinux_2_34_x86_64.whl" }
+wheels = [
+    { url = "https://github.com/usunrise88/NormNorm/releases/download/v0.2.1/normnorm-0.2.1-cp312-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:dcf089b354bb9e97a763554749db234272b7f7c46f29c00742d01bfdd265e644" },
 ]
 
 [[package]]

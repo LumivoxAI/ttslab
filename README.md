@@ -9,9 +9,13 @@ Silero supports CPU and CUDA. Construction warms available voices by default;
 use a context manager to release them. Run `just benchmark` with both local
 weights for the [assistant latency and VRAM baseline](.agent/research/assistant.md).
 
-The optional `[accent]` extra [marks Russian stress and restores ё](doc/en/index.md#prepare-russian-pronunciation)
-with local RUAccent Small on CPU. Keep the written original and pass the prepared
-object to Silero instead of running two accentuators.
+The optional `[normalize]` extra adds [Russian text normalization](doc/en/index.md#normalize-russian-text)
+before accentuation. Its [NormNorm 0.2.1](https://github.com/usunrise88/NormNorm)
+Linux x86_64 wheel requires glibc 2.34+;
+no weights are needed or downloaded. `[accent]` marks Russian stress and restores
+ё with local RUAccent Small on CPU. Both stages are independently optional; keep
+the written original and pass the prepared result to Silero to avoid duplicate
+native processing.
 
 The optional `[loudness]` extra provides `measure_loudness` and
 `normalize_loudness` for complete mono S16LE recordings without a model.

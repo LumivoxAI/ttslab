@@ -8,7 +8,15 @@ QWEN_MODEL = "model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stress-cf/c16b3af3db3095120
 
 
 def qwen_settings(
-    root: Path, model: str, reference: str, frames: int, full: bool, warmup: bool, limit: float | None
+    root: Path,
+    model: str,
+    reference: str,
+    frames: int,
+    full: bool,
+    warmup: bool,
+    limit: float | None,
+    *,
+    normalize_text: bool = False,
 ) -> QwenSettings:
     if not model.strip():
         raise ValueError("Укажите каталог весов Qwen")
@@ -17,7 +25,13 @@ def qwen_settings(
     if limit is None or not 1 <= limit <= 600 or int(limit) != limit:
         raise ValueError("Лимит Qwen — целое число от 1 до 600")
     return QwenSettings(
-        root / model.strip(), root / "reference" / reference, frames, True if full else None, warmup, int(limit)
+        root / model.strip(),
+        root / "reference" / reference,
+        frames,
+        True if full else None,
+        warmup,
+        int(limit),
+        normalize_text=normalize_text,
     )
 
 
@@ -50,6 +64,8 @@ def settings(
     *,
     ru_voice: str = "xenia",
     en_voice: str = "en_0",
+    normalize_text: bool = False,
+    accent_text: bool = False,
 ) -> Settings:
     if not all(isinstance(s, str) for s in (ru, en, device)) or not isinstance(warmup, bool):
         raise ValueError("Проверьте параметры загрузки")
@@ -65,4 +81,6 @@ def settings(
         int(limit),
         ru_voice=ru_voice,
         en_voice=en_voice,
+        normalize_text=normalize_text,
+        accent_text=accent_text,
     )

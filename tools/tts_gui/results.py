@@ -32,6 +32,8 @@ class Settings:
     backend: str = "Silero"
     ru_voice: str = "xenia"
     en_voice: str = "en_0"
+    normalize_text: bool = False
+    accent_text: bool = False
 
     def __post_init__(self) -> None:
         if self.ru_voice not in RU_VOICES or self.en_voice not in EN_VOICES:
@@ -44,6 +46,8 @@ class Settings:
             raise ValueError("Устройство (device): cpu, cuda или cuda:N")
         if not isinstance(self.warmup, bool):
             raise TypeError("warmup must be a bool")
+        if not isinstance(self.normalize_text, bool) or not isinstance(self.accent_text, bool):
+            raise TypeError("text preparation switches must be bools")
         if isinstance(self.max_chars, bool) or not isinstance(self.max_chars, int) or self.max_chars < 1:
             raise ValueError("max_chars must be a positive integer")
         if not isinstance(self.backend, str) or not self.backend.strip():
@@ -59,6 +63,7 @@ class QwenSettings:
     warmup: bool = True
     max_chars: int = 600
     device: str = "cuda"
+    normalize_text: bool = False
     backend = "Qwen"
 
     def __post_init__(self) -> None:
@@ -66,6 +71,8 @@ class QwenSettings:
             raise ValueError("Выберите блок из 2, 4 или 8 кадров")
         if not 1 <= self.max_chars <= 600:
             raise ValueError("Лимит Qwen — от 1 до 600 знаков")
+        if not isinstance(self.normalize_text, bool):
+            raise TypeError("normalize_text must be a bool")
 
     @property
     def conditioning(self) -> str:
@@ -90,6 +97,8 @@ class Result:
     warnings: tuple[str, ...] = ()
     stem: str = field(default_factory=lambda: f"tts-{time.time_ns()}-{uuid.uuid4().hex[:8]}")
     generation: QwenGeneration | None = None
+    normalized_text: str | None = None
+    accented_text: str | None = None
 
     lufs: float | None = field(init=False)
 
@@ -126,6 +135,12 @@ def metadata(result: Result) -> bytes:
         "stem": result.stem,
         "text": result.text,
         "backend": result.settings.backend,
+        "text_preparation": {
+            "normalize": result.settings.normalize_text,
+            "accent": result.settings.accent_text if isinstance(result.settings, Settings) else False,
+            **({"normalized": result.normalized_text} if result.normalized_text is not None else {}),
+            **({"accented": result.accented_text} if result.accented_text is not None else {}),
+        },
         "ttslab_version": _VERSION,
         "first_pcm_s": result.first_pcm_s,
         "sample_rate": result.sample_rate,
@@ -163,8 +178,8 @@ def metadata(result: Result) -> bytes:
         document["model"] = {
             "ru": "v5_6_ru.pt",
             "ru_voice": config.ru_voice,
-            "external_preprocessing": False,
-            "native_ru_stress_yo_homographs": True,
+            "external_preprocessing": config.normalize_text or config.accent_text,
+            "native_ru_stress_yo_homographs": not config.accent_text,
         }
         if result.english_loaded:
             document["model"].update(en="v3_en.pt", en_voice=config.en_voice)

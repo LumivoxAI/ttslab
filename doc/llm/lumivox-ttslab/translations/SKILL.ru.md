@@ -1,6 +1,6 @@
 ---
 name: lumivox-ttslab
-description: Установка lumivox-ttslab, расстановка русских ударений с RUAccent, синтез с Silero или потоковый синтез русской речи с Qwen3-TTS из локальных весов, измерение и нормализация громкости готового PCM или запись WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
+description: Установка lumivox-ttslab, нормализация русского текста с NormNorm, расстановка ударений с RUAccent, синтез с Silero или потоковый синтез русской речи с Qwen3-TTS из локальных весов, измерение и нормализация громкости готового PCM или запись WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
 ---
 
 # TTSlab
@@ -128,6 +128,36 @@ assert result.input_lufs == level and result.gain_db < 0 and len(result.pcm) == 
 Проверяйте достигнутый уровень: ограничения, квантование и порог измерения
 могут помешать точному совпадению.
 
+## Нормализация русского текста
+
+Установите `uv add '/path/to/ttslab[normalize]'`. Используется
+[NormNorm 0.2.1](https://github.com/usunrise88/NormNorm), GitHub wheel для Linux
+x86_64 с glibc 2.34+. Веса не требуются и не скачиваются.
+Контекстную ё восстанавливает только
+отдельный этап акцентуации. Оба этапа отключены по умолчанию.
+
+```python
+from lumivox_ttslab.normalization import RussianNormalizer
+
+normalizer = RussianNormalizer()
+result = normalizer.prepare("Встреча 12.05 в 14:30, температура +5 °C.")
+assert result.original == "Встреча 12.05 в 14:30, температура +5 °C."
+assert normalizer.prepare("2 + 2").normalized == "два плюс два"
+assert normalizer.prepare("+5 °C").normalized == "плюс пять градусов Цельсия"
+assert normalizer.prepare("C++").normalized == "C++"
+print(result.normalized)
+```
+
+`NormalizedText` неизменяем и хранит точные `.original` и `.normalized`, включая
+ручные знаки ударения. Переиспользуйте нормализатор. Проверяйте единицы измерения,
+адреса и падежи. `C++` остаётся без изменений, произношение не гарантируется.
+С `[normalize,accent]` загрузите `accent`, как описано ниже, и вызовите
+`accent.prepare(result)`, чтобы сохранить исходный текст. Передайте итоговый
+`AccentedText` в Silero для отключения встроенной разметки ударений, ё и омографов.
+Чтобы обойти один из этапов, передайте исходную строку в акцентуацию или
+`result.normalized` в Silero. Для Qwen используйте строку без внешней разметки
+ударений, не `AccentedText`.
+
 ## Подготовка русского произношения
 
 Используйте локальный [RUAccent Small](https://huggingface.co/ruaccent/accentuator-v2)
@@ -231,10 +261,19 @@ with SileroTTS(Path(os.environ["SILERO_RU"]), english_path=Path(os.environ["SILE
 
 В клоне TTSlab (не в установленном wheel) запустите
 `just gui --data /path/to/data` (just 1.54+) или
-`uv run --extra silero --extra qwen python -m tools.tts_gui --data /path/to/data` и откройте
-`http://127.0.0.1:8080` (порт меняет `--port`). Оставьте группу dev для NiceGUI,
-tomli-w и измерения громкости. Для семафоров POSIX NiceGUI нужна запись в `/dev/shm`.
+`uv run --extra silero --extra qwen --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui --data /path/to/data` и откройте
+`http://127.0.0.1:8080` (порт меняет `--port`). Вне workspace Lumivox уберите
+ONNX `--with`. Оставьте группу dev для NiceGUI, tomli-w и измерения громкости.
+Для семафоров POSIX NiceGUI нужна запись в `/dev/shm`.
 Нажмите Ctrl+C один раз: инструмент отменит задание, дождётся текущего вызова модели или блока и выгрузит веса.
+Глобальный выключенный по умолчанию флажок «Нормализовать текст» действует на
+Silero и Qwen. Независимый выключенный флажок «Расставлять ударения и ё» действует
+только для Silero. Нажмите «Обновить предпросмотр», чтобы увидеть «Исходный»,
+«Нормализованный» и «С ударениями» без загрузки TTS или создания звука/истории;
+работают только включённые этапы. При отсутствии зависимости или артефактов
+появляется ошибка без обходного режима. Генерация и повтор используют те же
+этапы, фиксируя эффективный вход. Qwen получает нормализованный текст, но не
+внешние знаки ударения.
 Положите закреплённые веса в `model/silero/`
 под корнем данных или укажите серверные пути в разделе «Технические настройки».
 Там же выберите CPU (по умолчанию) или доступный GPU с CUDA. Оба списка голосов

@@ -137,6 +137,54 @@ Talker: даже при `do_sample=False` Predictor продолжает выб�
 используйте тот же числовой seed, текст, модель, референс, настройки и окружение.
 В режиме «Авто» возьмите seed из результата. Одинаковый seed не гарантирует
 постоянства тембра на разных текстах.
+## Нормализация русского текста
+
+Установите `uv add '/path/to/ttslab[normalize]'`. Дополнение использует
+[NormNorm 0.2.1](https://github.com/usunrise88/NormNorm) — wheel с GitHub для
+Linux x86_64 и glibc 2.34 или новее. Веса модели не
+нужны и не скачиваются. Нормализатор оставляет восстановление
+контекстной ё отдельному этапу ударения. Оба этапа выключены, пока вы явно их
+не вызовете.
+
+```python
+from lumivox_ttslab.normalization import RussianNormalizer
+
+normalizer = RussianNormalizer()
+result = normalizer.prepare("Встреча 12.05 в 14:30, температура +5 °C.")
+assert result.original == "Встреча 12.05 в 14:30, температура +5 °C."
+assert normalizer.prepare("2 + 2").normalized == "два плюс два"
+assert normalizer.prepare("+5 °C").normalized == "плюс пять градусов Цельсия"
+assert normalizer.prepare("C++").normalized == "C++"
+print(result.normalized)
+```
+
+Неизменяемый `NormalizedText` хранит точные строки `.original` и
+`.normalized`. Ручная разметка ударений сохраняется. Произношение `C++` не
+гарантируется. Проверяйте единицы измерения, адреса и падежи; при необходимости
+записывайте важные значения словами.
+
+Переиспользуйте нормализатор. Для `[normalize,accent]` задайте `RUACCENT_DIR`,
+как описано ниже. Передайте результат целиком, чтобы сохранить оригинал:
+
+```python
+import os
+from lumivox_ttslab.normalization import RussianNormalizer
+from lumivox_ttslab.accent import RussianAccent
+
+normalized = RussianNormalizer().prepare("В душе температура +5 °C.")
+accented = RussianAccent(os.environ["RUACCENT_DIR"]).prepare(normalized)
+assert accented.original == normalized.original
+print(normalized.original, "→", normalized.normalized, "→", accented.marked)
+```
+
+Чтобы обойти нормализацию, передайте акцентуации исходную строку; чтобы обойти
+акцентуацию, передайте Silero нормализованную строку и оставьте его встроенную
+разметку ударений, ё и омографов включённой. Для их отключения передайте Silero
+итоговый `AccentedText`. Для Qwen передайте `.normalized` либо исходную строку;
+не применяйте внешнюю акцентуацию и не передавайте внешние знаки ударения.
+Интерфейс может показать каждый этап без загрузки TTS: см. раздел
+[сравнения в браузере](development.md#прослушивание).
+
 ## Подготовка русского произношения
 
 Используйте локальный [RUAccent Small](https://huggingface.co/ruaccent/accentuator-v2)

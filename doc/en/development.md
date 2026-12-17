@@ -29,6 +29,22 @@ See the [consumer guide](index.md) for upstream URLs, hashes and license.
 `just build` builds the wheel and source archive without local source overrides.
 See the [agent guide](../../AGENTS.md).
 
+## Russian normalization tests
+
+Run the dependency-only checks with the optional NormNorm wheel:
+
+```sh
+uv run --extra normalize pytest tests/test_normalization.py
+```
+
+Run the marked integration case with RUAccent and Silero artifacts available:
+
+```sh
+uv run --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_normalization.py
+```
+
+Omit `--with onnxruntime-gpu==1.25.1` outside the Lumivox workspace.
+
 ## Russian pronunciation test
 
 Follow [setup](index.md#prepare-russian-pronunciation) using
@@ -52,8 +68,9 @@ uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qw
 
 ## Listening tool
 
-Run `just gui` (`uv run --extra silero --extra qwen python -m tools.tts_gui`) in the checkout
-and open `http://127.0.0.1:8080`. Use `just gui --help` for `--port` and `--data`.
+Run `just gui` (or `uv run --extra silero --extra qwen --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
+and open `http://127.0.0.1:8080`. Omit the ONNX `--with` outside the Lumivox workspace.
+Use `just gui --help` for `--port` and `--data`.
 Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.
 NiceGUI startup requires POSIX semaphores (writable `/dev/shm` on Linux).
 The dev group supplies NiceGUI, tomli-w and loudness. Use the same trusted weights
@@ -65,6 +82,15 @@ Pick Russian and English voices directly on the Silero panel; switching speakers
 reuses loaded weights. «Технические настройки» contains the CPU (default) and
 available CUDA GPU dropdown and file paths. The Silero panel accepts
 limits of 1–10000 trimmed characters (600 by default); audio is limited to 60 s.
+The global «Нормализовать текст» checkbox works for Silero and Qwen, and is off
+by default. The separate «Расставлять ударения и ё» checkbox is also off by
+default and applies only to Silero. Click «Обновить предпросмотр» to see «Исходный»,
+«Нормализованный» and «С ударениями» without loading TTS or creating audio/history.
+Only enabled stages run. Missing optional dependencies or accent weights produce
+an explicit preview error, never a fallback. Generation and replay use the same
+stages and snapshot the effective text; Qwen receives normalized text but no
+external stress marks. Install `[normalize]` for NormNorm and `[accent]` plus its
+local RUAccent artifacts for accentuation.
 
 Both engines load on demand. Silero on CPU needs neither CUDA nor Qwen artifacts.
 Use the [Qwen prerequisites](index.md#stream-russian-speech-with-qwen3-tts) and the

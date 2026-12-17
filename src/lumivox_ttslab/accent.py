@@ -9,6 +9,8 @@ from collections.abc import Callable
 
 from lumivox_core.logger import Logger
 
+from .normalization import NormalizedText
+
 _ACUTE = re.compile(r"\+?([аеёиоуыэюя])\u0301", re.IGNORECASE)
 
 
@@ -51,8 +53,13 @@ class RussianAccent:
                 with suppress(Exception):
                     logger.info("russian_accent_initialized", success=ready)
 
-    def prepare(self, text: str) -> AccentedText:
-        """Preserve manual + or combining acute stress, rendering both as +."""
-        source = _ACUTE.sub(r"+\1", text) if "\u0301" in text else text
+    def prepare(self, text: str | NormalizedText) -> AccentedText:
+        """Preserve the written original and render manual + or acute stress as +."""
+        if isinstance(text, NormalizedText):
+            original, source = text.original, text.normalized
+        else:
+            original = source = text
+        if "\u0301" in source:
+            source = _ACUTE.sub(r"+\1", source)
         with self._lock:
-            return AccentedText(text, self._predict(source))
+            return AccentedText(original, self._predict(source))

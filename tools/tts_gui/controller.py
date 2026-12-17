@@ -12,7 +12,9 @@ from collections.abc import Generator
 from lumivox_core.logger import Logger
 
 from lumivox_ttslab.qwen import QwenTTS, QwenGeneration
+from lumivox_ttslab.accent import AccentedText, RussianAccent
 from lumivox_ttslab.silero import SileroTTS
+from lumivox_ttslab.normalization import NormalizedText, RussianNormalizer
 
 from .results import Config, Result, Settings, QwenSettings
 
@@ -50,8 +52,11 @@ class _Instance:
     english_loaded: bool
     warnings: tuple[str, ...]
 
-    def blocks(self, text: str, config: Config, generation: QwenGeneration | None = None) -> Generator[bytes]:
+    def blocks(
+        self, text: str | AccentedText, config: Config, generation: QwenGeneration | None = None
+    ) -> Generator[bytes]:
         if isinstance(self.model, QwenTTS):
+            assert isinstance(text, str)
             yield from self.model.synthesize(text, generation=generation)
         else:
             assert isinstance(config, Settings)
@@ -65,8 +70,9 @@ class _SetupError(RuntimeError):
 class Controller:
     """Serialized owner-scoped lifecycle for the GUI's warm models."""
 
-    def __init__(self, logger: Logger) -> None:
+    def __init__(self, logger: Logger, data: Path | None = None) -> None:
         self._logger = logger.bind(module="ttslab")
+        self._data = data or Path(__file__).resolve().parents[2].parent / "data"
         self._lock = threading.RLock()
         self._idle = threading.Condition(self._lock)
         self._instances: OrderedDict[Config, _Instance] = OrderedDict()
@@ -79,6 +85,9 @@ class Controller:
         self._status = "Не загружено"
         self._error: str | None = None
         self._shutdown = False
+        self._preparation_lock = threading.Lock()
+        self._normalizer: RussianNormalizer | None = None
+        self._accent: RussianAccent | None = None
 
     def claim(
         self, owner: str, action: Action, settings: Config, text: str = "", generation: QwenGeneration | None = None
@@ -116,17 +125,26 @@ class Controller:
             if attempt.action == "load":
                 self._get_instance(attempt.settings, attempt)
             elif attempt.action == "generate":
-                instance, setup_s = self._get_instance(attempt.settings, attempt)
+                config = attempt.settings
+                normalized, accented = self.prepare(
+                    attempt.text,
+                    normalize=config.normalize_text,
+                    accent=isinstance(config, Settings) and config.accent_text,
+                )
+                effective = accented.marked if accented else normalized
+                if len(effective.strip()) > config.max_chars:
+                    raise _SetupError(f"После подготовки текст превышает лимит {config.max_chars} символов")
+                self._check_cancelled(attempt)
+                instance, setup_s = self._get_instance(config, attempt)
                 self._check_cancelled(attempt)
                 with self._lock:
                     self._status = "Синтез"
-                config = attempt.settings
                 if config.device != instance.settings.device:
                     config = replace(config, device=instance.settings.device)
                 chunks = []
                 first_pcm_s = None
                 started = time.monotonic()
-                with closing(instance.blocks(attempt.text, config, attempt.generation)) as stream:
+                with closing(instance.blocks(accented or normalized, config, attempt.generation)) as stream:
                     for chunk in stream:
                         if chunk:
                             if first_pcm_s is None:
@@ -148,6 +166,8 @@ class Controller:
                     english_loaded=instance.english_loaded,
                     warnings=instance.warnings,
                     generation=attempt.generation,
+                    normalized_text=normalized if config.normalize_text else None,
+                    accented_text=accented.marked if accented else None,
                 )
             elif attempt.action == "unload":
                 self._unload(attempt.settings)
@@ -214,6 +234,35 @@ class Controller:
                 self._pins["A"],
                 self._pins["B"],
             )
+
+    def prepare(self, text: str, *, normalize: bool, accent: bool) -> tuple[str, AccentedText | None]:
+        """Prepare text independently of TTS configuration, references and weights."""
+        if not normalize and not accent:
+            return text, None
+        with self._preparation_lock:
+            prepared: str | NormalizedText = text
+            normalized = text
+            if normalize:
+                if self._normalizer is None:
+                    try:
+                        self._normalizer = RussianNormalizer()
+                    except ImportError:
+                        raise _SetupError("Для нормализации установите дополнение [normalize].") from None
+                prepared = self._normalizer.prepare(text)
+                normalized = prepared.normalized
+            if accent:
+                if self._accent is None:
+                    accent_path = self._data / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a"
+                    try:
+                        self._accent = RussianAccent(accent_path)
+                    except FileNotFoundError:
+                        raise _SetupError(
+                            "Не найдены локальные веса RUAccent Small; проверьте каталог модели."
+                        ) from None
+                    except ImportError:
+                        raise _SetupError("Для ударений установите GUI-дополнение accent.") from None
+                return normalized, self._accent.prepare(prepared)
+            return normalized, None
 
     def pin(self, slot: Slot, stem: str) -> None:
         if slot not in ("A", "B"):
@@ -311,9 +360,9 @@ class Controller:
                 raise _SetupError("CUDA недоступна. Проверьте драйвер NVIDIA или выберите Silero на CPU.")
             device = f"cuda:{torch.cuda.current_device()}"
         if isinstance(settings, QwenSettings):
-            return replace(settings, device=device)
-        return Settings(
-            settings.ru_path, settings.english_path, device, settings.warmup, settings.max_chars, settings.backend
+            return replace(settings, device=device, normalize_text=False)
+        return replace(
+            settings, device=device, ru_voice="xenia", en_voice="en_0", normalize_text=False, accent_text=False
         )
 
     def _construct(self, settings: Config) -> SileroTTS | QwenTTS:
@@ -358,6 +407,9 @@ class Controller:
             instance.model.close()
 
     def _unload_all(self) -> None:
+        with self._preparation_lock:
+            self._accent = None
+            self._normalizer = None
         with self._lock:
             instances = tuple(self._instances.values())
             self._instances.clear()

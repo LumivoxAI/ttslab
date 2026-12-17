@@ -133,6 +133,54 @@ same output; it does not preserve speaker identity across different text. For
 replay, use an explicit numeric seed (including in GUI auto-seed mode) and keep
 model, reference files and all other settings unchanged.
 
+## Normalize Russian text
+
+Install `uv add '/path/to/ttslab[normalize]'`. This extra uses
+[NormNorm 0.2.1](https://github.com/usunrise88/NormNorm),
+provided as a GitHub wheel for Linux x86_64 with glibc 2.34 or newer. It needs no
+model weights and performs no downloads. The normalizer leaves contextual ё
+restoration to the accent stage.
+Both normalization and accentuation are off unless you call them.
+
+```python
+from lumivox_ttslab.normalization import RussianNormalizer
+
+normalizer = RussianNormalizer()
+result = normalizer.prepare("Встреча 12.05 в 14:30, температура +5 °C.")
+assert result.original == "Встреча 12.05 в 14:30, температура +5 °C."
+assert normalizer.prepare("2 + 2").normalized == "два плюс два"
+assert normalizer.prepare("+5 °C").normalized == "плюс пять градусов Цельсия"
+assert normalizer.prepare("C++").normalized == "C++"
+print(result.normalized)
+```
+
+`NormalizedText` is frozen and stores both the exact `.original` and the
+`.normalized` string. Manual stress marks are preserved. Literal `C++` does not
+ensure correct pronunciation. Check readings for ambiguous units, addresses
+and case endings; write critical values in words when necessary.
+
+Reuse one normalizer. For `[normalize,accent]`, set `RUACCENT_DIR` as below.
+Pass the entire result to retain the written original:
+
+```python
+import os
+from lumivox_ttslab.normalization import RussianNormalizer
+from lumivox_ttslab.accent import RussianAccent
+
+normalized = RussianNormalizer().prepare("В душе температура +5 °C.")
+accented = RussianAccent(os.environ["RUACCENT_DIR"]).prepare(normalized)
+assert accented.original == normalized.original
+print(normalized.original, "→", normalized.normalized, "→", accented.marked)
+```
+
+To bypass normalization, pass the original string to accentuation; to bypass
+accentuation, pass the normalized string to Silero and leave its native
+stress/ё/homograph prediction enabled. To disable those native predictions, pass
+the final `AccentedText` instead.
+For Qwen, pass `.normalized` or your original string; do not apply external
+accentuation or supply external stress marks. Use the [listening tool](development.md#listening-tool)
+to preview each stage without loading a synthesizer.
+
 ## Prepare Russian pronunciation
 
 Use local [RUAccent Small](https://huggingface.co/ruaccent/accentuator-v2) (MIT)
