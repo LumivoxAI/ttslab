@@ -50,14 +50,40 @@ class Settings:
 
 
 @dataclass(frozen=True, slots=True)
+class QwenSettings:
+    model_path: Path
+    reference: Path
+    chunk_size: int = 4
+    non_streaming_mode: bool | None = None
+    warmup: bool = True
+    max_chars: int = 600
+    device: str = "cuda"
+    backend = "Qwen"
+
+    def __post_init__(self) -> None:
+        if self.chunk_size not in (2, 4, 8):
+            raise ValueError("Выберите блок из 2, 4 или 8 кадров")
+        if not 1 <= self.max_chars <= 600:
+            raise ValueError("Лимит Qwen — от 1 до 600 знаков")
+
+    @property
+    def conditioning(self) -> str:
+        return "full-text" if self.non_streaming_mode else "stepwise"
+
+
+type Config = Settings | QwenSettings
+
+
+@dataclass(frozen=True, slots=True)
 class Result:
     """An independent immutable record of a successful synthesis run."""
 
     text: str
-    settings: Settings
+    settings: Config
     pcm: bytes
     sample_rate: int
     synthesis_s: float
+    first_pcm_s: float
     setup_s: float | None
     english_loaded: bool
     warnings: tuple[str, ...] = ()
@@ -99,7 +125,7 @@ def metadata(result: Result) -> bytes:
         "text": result.text,
         "backend": result.settings.backend,
         "ttslab_version": _VERSION,
-        "english_loaded": result.english_loaded,
+        "first_pcm_s": result.first_pcm_s,
         "sample_rate": result.sample_rate,
         "channels": 1,
         "sample_format": "S16LE",
@@ -107,25 +133,32 @@ def metadata(result: Result) -> bytes:
         "synthesis_s": result.synthesis_s,
         "rtf": result.rtf,
         "settings": {
-            "ru_path": str(result.settings.ru_path),
             "device": result.settings.device,
             "warmup": result.settings.warmup,
             "max_chars": result.settings.max_chars,
         },
     }
-    if result.settings.backend == "Silero":
+    config = result.settings
+    if isinstance(config, QwenSettings):
+        document["model"] = {"reference": config.reference.name, "language": "Russian"}
+        document["settings"].update(
+            model_path=str(config.model_path), chunk_size=config.chunk_size, conditioning=config.conditioning
+        )
+    else:
+        document["english_loaded"] = result.english_loaded
+        document["settings"]["ru_path"] = str(config.ru_path)
+        if config.english_path is not None:
+            document["settings"]["english_path"] = str(config.english_path)
         document["model"] = {
             "ru": "v5_6_ru.pt",
-            "ru_voice": result.settings.ru_voice,
+            "ru_voice": config.ru_voice,
             "external_preprocessing": False,
             "native_ru_stress_yo_homographs": True,
         }
         if result.english_loaded:
-            document["model"].update(en="v3_en.pt", en_voice=result.settings.en_voice)
+            document["model"].update(en="v3_en.pt", en_voice=config.en_voice)
         else:
-            document["settings"]["requested_en_voice"] = result.settings.en_voice
-    if result.settings.english_path is not None:
-        document["settings"]["english_path"] = str(result.settings.english_path)
+            document["settings"]["requested_en_voice"] = config.en_voice
     if level is not None:
         document["lufs"] = level
     if result.setup_s is not None:

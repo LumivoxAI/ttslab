@@ -1,7 +1,24 @@
 import tomllib
 from pathlib import Path
 
-from .results import Settings
+from .results import Settings, QwenSettings
+
+DEFAULT_REFERENCE = "yuliya_gorokhova_v2_short"
+QWEN_MODEL = "model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stress-cf/c16b3af3db3095120efc1ebb73f6522442bcb3b1"
+
+
+def qwen_settings(
+    root: Path, model: str, reference: str, frames: int, full: bool, warmup: bool, limit: float | None
+) -> QwenSettings:
+    if not model.strip():
+        raise ValueError("Укажите каталог весов Qwen")
+    if not reference or Path(reference).name != reference or reference == "..":
+        raise ValueError("Выберите каталог референса в reference/")
+    if limit is None or not 1 <= limit <= 600 or int(limit) != limit:
+        raise ValueError("Лимит Qwen — целое число от 1 до 600")
+    return QwenSettings(
+        root / model.strip(), root / "reference" / reference, frames, True if full else None, warmup, int(limit)
+    )
 
 
 def load_phrases(path: Path = Path(__file__).with_name("phrases.toml")) -> dict[str, str]:

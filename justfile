@@ -38,9 +38,10 @@ typecheck:
 test:
     uv run pytest
 
-# Compare Silero recordings in a local browser.
+# Compare local Silero and Qwen recordings in a browser.
+[continue]
 gui *args:
-    uv run --extra silero python -m tools.tts_gui {{args}}
+    uv run --extra silero --extra qwen python -m tools.tts_gui {{args}}
 
 # Measure warm assistant replies; pass --device cpu for the CPU control.
 benchmark *args:

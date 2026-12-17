@@ -21,11 +21,6 @@ _PROBE = "Добрый день, чем я могу помочь?"
 def _load(model: Path) -> Any:
     if not model.is_dir():
         raise NotADirectoryError(model)
-    from huggingface_hub.constants import HF_HUB_OFFLINE
-
-    # The pinned Torch loader does not forward local_files_only to Transformers.
-    if not HF_HUB_OFFLINE:
-        raise RuntimeError("set HF_HUB_OFFLINE=1 before importing Hugging Face libraries")
     import torch
     from faster_qwen3_tts import FasterQwen3TTS
 

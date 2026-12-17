@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tomllib
 import threading
 from typing import cast
 from pathlib import Path
@@ -11,7 +12,7 @@ from lumivox_core.logger import Logger
 
 from tools.tts_gui import controller
 from lumivox_ttslab.silero import SileroTTS
-from tools.tts_gui.results import Result, Settings
+from tools.tts_gui.results import Config, Result, Settings, QwenSettings, metadata
 
 
 class FakeSilero:
@@ -80,7 +81,7 @@ def ctl() -> controller.Controller:
 def run(
     ctl: controller.Controller,
     action: controller.Action,
-    settings: Settings,
+    settings: Config,
     text: str = "",
 ) -> tuple[controller.Attempt, Result | None]:
     attempt = ctl.claim("test", action, settings, text)
@@ -106,10 +107,7 @@ def test_model_reused_for_preload_and_generation(
 def test_voice_switch_reuses_weights_and_preserves_original(
     fake_silero: type[FakeSilero], ctl: controller.Controller, settings: Settings
 ) -> None:
-    import tomllib
     from dataclasses import replace
-
-    from tools.tts_gui.results import metadata
 
     _, first = run(ctl, "generate", settings, "Тест")
     changed = replace(settings, ru_voice="aidar", en_voice="en_117")
@@ -296,3 +294,53 @@ def test_generate_validation_is_not_truncated(ctl: controller.Controller, settin
         ctl.claim("owner", "generate", settings, "  ")
     with pytest.raises(ValueError, match="превышает лимит"):
         ctl.claim("owner", "generate", settings, "я" * (settings.max_chars + 1))
+
+
+def test_qwen_stream_lifecycle(ctl: controller.Controller, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    config = QwenSettings(tmp_path, tmp_path / "voice", device="cuda:0")
+    run(ctl, "load", config)
+    assert "data.lab" in (ctl.snapshot().error or "")
+    config.reference.mkdir()
+    (config.reference / "data.wav").write_bytes(b"private audio")
+    (config.reference / "data.lab").write_text("private transcript")
+    events: list[str] = []
+    cancel: controller.Attempt | None = None
+
+    class Streaming:
+        sample_rate = 24000
+
+        def __init__(self, path: Path, **options: object) -> None:
+            events.append(f"load {options['chunk_size']}")
+
+        def synthesize(self, text: str) -> Iterator[bytes]:
+            try:
+                yield b""
+                if cancel:
+                    ctl.cancel(cancel)
+                yield b"ab"
+                events.append("continued")
+                yield b"cd"
+            finally:
+                events.append("end")
+
+        def close(self) -> None:
+            events.append("close")
+
+    monkeypatch.setattr(controller, "QwenTTS", Streaming)
+    cancel = ctl.claim("owner", "generate", config, "Стоп")
+    assert ctl.execute(cancel) is None
+    assert events == ["load 4", "end"] and not ctl.snapshot().history
+    cancel = None
+    _, clip = run(ctl, "generate", config, "Привет")
+    assert clip and clip.setup_s is None and clip.pcm == b"abcd"
+    ctl.pin("A", clip.stem)
+    run(ctl, "load", replace(config, chunk_size=8, non_streaming_mode=True))
+    assert events[-2:] == ["close", "load 8"]
+    assert ctl.snapshot().a == clip.stem
+    payload = metadata(clip).decode()
+    info = tomllib.loads(payload)
+    assert info["model"]["reference"] == "voice" and "private" not in payload
+    assert info["settings"]["conditioning"] == "stepwise" and info["settings"]["chunk_size"] == 4
+    assert 0 <= info["first_pcm_s"] <= info["synthesis_s"]

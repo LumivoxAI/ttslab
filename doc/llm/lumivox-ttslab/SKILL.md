@@ -17,18 +17,18 @@ Install `uv add '/path/to/ttslab[qwen]'` (or `[silero,qwen]` for both).
 Use a BF16-capable NVIDIA GPU, a CUDA 12.8 compatible driver and system SoX.
 The extra pins Torch/torchaudio 2.10.0, faster-qwen3-tts 0.5.4, qwen-tts-hf
 0.1.1.post1 and Transformers 5.15.1. Do not co-install `qwen-tts` (same import
-namespace). Before enabling offline mode, obtain the complete trusted
+namespace). Download the complete trusted
 [Qwen3-TTS 1.7B RU Stress CF](https://huggingface.co/siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf/tree/c16b3af3db3095120efc1ebb73f6522442bcb3b1)
 snapshot (Apache-2.0), including `speech_tokenizer/`. It is already merged.
 Supply an authorized single-speaker mono WAV (up to 30 s) and its verbatim UTF-8
-transcript (1–600 characters after trimming). Keep voice data private. Set
-`HF_HUB_OFFLINE=1` before Python starts. Initialize before worker threads:
+transcript (1–600 characters after trimming). The adapter requires a local model
+folder and processes references locally. `HF_HUB_OFFLINE=1` is optional and
+controls Hub access, not voice privacy. Initialize before worker threads:
 the upstream loader temporarily redirects stdout and may log model paths.
 
 Check cancellation after the first block and reuse through normal exhaustion:
 
 ```sh
-export HF_HUB_OFFLINE=1
 export QWEN_MODEL=/local/model
 export QWEN_AUDIO=/local/voice/data.wav
 export QWEN_TEXT=/local/voice/data.lab
@@ -159,9 +159,11 @@ CC BY-NC-SA 4.0 license, not this package's Apache-2.0 license:
 ## Compare local runs in a browser
 
 From the TTSlab checkout (not an installed wheel), run
-`uv run --extra silero python -m tools.tts_gui --data /path/to/data` and open
+`just gui --data /path/to/data` (just 1.54+) or
+`uv run --extra silero --extra qwen python -m tools.tts_gui --data /path/to/data` and open
 `http://127.0.0.1:8080` (`--port` overrides it). Keep the dev group for NiceGUI,
 tomli-w and loudness. NiceGUI needs writable `/dev/shm` for POSIX semaphores.
+Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.
 Place the pinned weights in `model/silero/` under the data
 root or set server paths under «Технические настройки». Select CPU (default)
 or an available CUDA GPU there. Both voice selectors stay on the main panel.
@@ -172,7 +174,19 @@ Use native controls if autoplay is blocked. Matching only attenuates measurable
 pinned clips for playback. Download WAV and TOML separately and check matching
 stems, original samples, text and settings. TOML contains local paths. This local
 single-user tool shares 12 runs across tabs in memory, evicting the oldest
-unpinned first. Disconnect discards pending output, not an active model call.
+unpinned first.
+
+Both engines load on demand. CPU Silero needs neither CUDA nor Qwen files.
+Follow the Qwen requirements above. Select Qwen, enter the snapshot directory in
+«Технические настройки Qwen» and select `reference/<id>/data.wav` + `data.lab`
+(default `yuliya_gorokhova_v2_short`; reload the page for new directories).
+Use 2/4/8 codec frames (default 4); «Весь текст сразу» switches from stepwise
+(`None`) to full-text conditioning. Both stream blocks; playback waits for completion.
+Changing settings, cancelling or disconnecting discards pending output at a block
+boundary (whole call for Silero). Loading another Qwen configuration replaces the old one.
+Pin one clip per backend. Check TOML for the reference ID without audio or transcript,
+`first_pcm_s` to first nonempty host bytes, `synthesis_s` through exhaustion and
+`rtf` = synthesis / audio duration. Timings exclude setup and playback.
 
 ## Write a PCM WAV
 

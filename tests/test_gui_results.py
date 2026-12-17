@@ -31,6 +31,7 @@ def result(
         tone(sample_rate) if pcm is None else pcm,
         sample_rate,
         0.5,
+        0.2,
         setup_s,
         False,
         ("diagnostic",),

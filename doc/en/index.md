@@ -57,18 +57,18 @@ Install `uv add '/path/to/ttslab[qwen]'` (or `[silero,qwen]` for both).
 Use a BF16-capable NVIDIA GPU, a CUDA 12.8 compatible driver and system SoX.
 The extra pins Torch/torchaudio 2.10.0, faster-qwen3-tts 0.5.4, qwen-tts-hf
 0.1.1.post1 and Transformers 5.15.1. Do not co-install `qwen-tts` (same import
-namespace). Before enabling offline mode, obtain the complete trusted
+namespace). Download the complete trusted
 [Qwen3-TTS 1.7B RU Stress CF](https://huggingface.co/siriusfreak/qwen3-tts-12hz-1.7b-ru-stress-cf/tree/c16b3af3db3095120efc1ebb73f6522442bcb3b1)
 snapshot (Apache-2.0), including `speech_tokenizer/`. It is already merged.
 Supply an authorized single-speaker mono WAV (up to 30 s) and its verbatim UTF-8
-transcript (1–600 characters after trimming). Keep voice data private. Set
-`HF_HUB_OFFLINE=1` before Python starts. Initialize before worker threads:
+transcript (1–600 characters after trimming). The adapter requires a local model
+folder and processes references locally. `HF_HUB_OFFLINE=1` is optional and
+controls Hub access, not voice privacy. Initialize before worker threads:
 the upstream loader temporarily redirects stdout and may log model paths.
 
 Check cancellation after the first block and reuse through normal exhaustion:
 
 ```sh
-export HF_HUB_OFFLINE=1
 export QWEN_MODEL=/local/model
 export QWEN_AUDIO=/local/voice/data.wav
 export QWEN_TEXT=/local/voice/data.lab

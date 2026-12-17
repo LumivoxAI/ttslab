@@ -80,7 +80,7 @@ strict = true
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
-module = ["torch", "torch.*", "faster_qwen3_tts", "soundfile", "huggingface_hub.*"]
+module = ["torch", "torch.*", "faster_qwen3_tts", "soundfile"]
 follow_imports = "skip"
 ignore_missing_imports = true
 

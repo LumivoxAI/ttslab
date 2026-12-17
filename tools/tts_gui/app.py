@@ -1,4 +1,5 @@
 import json
+import signal
 import asyncio
 from typing import Literal
 from pathlib import Path
@@ -10,8 +11,8 @@ from lumivox_core.logger import LoggingConfig, get_logger, shutdown_logging, con
 
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 
-from .forms import settings, load_phrases
-from .results import Result, Settings, wav, match, metadata
+from .forms import QWEN_MODEL, DEFAULT_REFERENCE, settings, load_phrases, qwen_settings
+from .results import Config, Result, Settings, QwenSettings, wav, match, metadata
 from .controller import Attempt, Controller
 
 
@@ -67,22 +68,32 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         if name in phrases:
             editor.set_value(phrases[name])
 
-    def restore(config: Settings, text: str | None = None) -> None:
-        ru.set_value(str(config.ru_path))
-        en.set_value(str(config.english_path or ""))
-        device.set_value(config.device)
-        ru_voice.set_value(config.ru_voice)
-        en_voice.set_value(config.en_voice)
-        warm.set_value(config.warmup)
-        limit.set_value(config.max_chars)
+    def restore(config: Config, text: str | None = None) -> None:
+        backend.set_value(config.backend)
+        if isinstance(config, QwenSettings):
+            model.set_value(str(config.model_path))
+            reference.set_value(config.reference.name)
+            frames.set_value(config.chunk_size)
+            full.set_value(bool(config.non_streaming_mode))
+            q_warm.set_value(config.warmup)
+            q_limit.set_value(config.max_chars)
+        else:
+            ru.set_value(str(config.ru_path))
+            en.set_value(str(config.english_path or ""))
+            device.set_value(config.device)
+            ru_voice.set_value(config.ru_voice)
+            en_voice.set_value(config.en_voice)
+            warm.set_value(config.warmup)
+            limit.set_value(config.max_chars)
         if text is not None:
             editor.set_value(text)
         count()
 
     def count() -> None:
         n = len(editor.value.strip())
-        counter.set_text(f"{n} / {limit.value or '—'} знаков без крайних пробелов · до 60 с аудио")
-        counter.classes(replace="text-negative" if not n or n > (limit.value or 0) else "text-slate-600")
+        maximum = q_limit.value if backend.value == "Qwen" else limit.value
+        counter.set_text(f"{n} / {maximum or '—'} знаков без крайних пробелов · до 60 с аудио")
+        counter.classes(replace="text-negative" if not n or n > (maximum or 0) else "text-slate-600")
 
     def play(stem: str | None = None, sequential: bool = False) -> None:
         snap = controller.snapshot()
@@ -90,25 +101,32 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         args = [stem, other if equal.value else None, other if sequential else None]
         ui.run_javascript(f"window.listen(...{json.dumps(args)})", timeout=3)
 
+    def selected() -> Config:
+        if backend.value == "Qwen":
+            return qwen_settings(
+                data, model.value, reference.value, frames.value, full.value, q_warm.value, q_limit.value
+            )
+        return settings(
+            data,
+            ru.value,
+            en.value,
+            device.value,
+            warm.value,
+            limit.value,
+            ru_voice=ru_voice.value,
+            en_voice=en_voice.value,
+        )
+
     async def submit(
         action: Literal["generate", "load", "unload", "all"],
         *,
         text: str | None = None,
         autoplay: bool = False,
-        loaded: Settings | None = None,
+        loaded: Config | None = None,
     ) -> None:
         nonlocal active
         try:
-            config = loaded or settings(
-                data,
-                ru.value,
-                en.value,
-                device.value,
-                warm.value,
-                limit.value,
-                ru_voice=ru_voice.value,
-                en_voice=en_voice.value,
-            )
+            config = loaded or selected()
             token = controller.claim(client.id, action, config, text if text is not None else editor.value)
         except (ValueError, RuntimeError) as error:
             ui.notify(str(error), type="negative")
@@ -128,13 +146,16 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                 active = None
 
     def cancel() -> None:
+        nonlocal active
         if active is not None:
             controller.cancel(active)
+            active = None
 
-    async def disconnect() -> None:
+    def switch() -> None:
         cancel()
+        count()
 
-    client.on_disconnect(disconnect)
+    client.on_disconnect(cancel)
     with ui.row().classes("w-full justify-between"):
         ui.label("TTSlab · Сравнение речи").classes("text-2xl font-semibold")
         status = ui.label().classes("font-medium")
@@ -144,9 +165,8 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         )
         editor = ui.textarea("Текст", value=next(iter(phrases.values()))).props("outlined rows=3").classes("w-full")
         counter = ui.label()
-    with ui.tabs() as tabs:
-        silero = ui.tab("Silero")
-    with ui.tab_panels(tabs, value=silero).classes("w-full rounded-xl"), ui.tab_panel(silero).classes("gap-2"):
+    backend = ui.toggle(["Silero", "Qwen"], value="Silero")
+    with ui.card().classes("w-full").bind_visibility_from(backend, "value", value="Silero"):
         with ui.row().classes("w-full"):
             ru_voice = (
                 ui.select(list(RU_VOICES), label="Русский голос", value=defaults.ru_voice)
@@ -165,16 +185,34 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                 device = ui.select(devices, label="Устройство", value=defaults.device).classes("grow basis-48")
                 limit = ui.number("Лимит знаков", value=defaults.max_chars)
                 warm = ui.checkbox("Прогрев", value=defaults.warmup)
-            memory = ui.label().classes("text-slate-600")
             ui.label("Моно S16LE, 24 кГц · без внешней обработки текста")
             ui.label(f"Пути на сервере, относительно {data}")
             ru = ui.input("Русский · v5_6_ru", value=str(defaults.ru_path)).classes("w-full")
             en = ui.input("Английский · v3_en (необязательно)", value=str(defaults.english_path)).classes("w-full")
+    with ui.card().classes("w-full").bind_visibility_from(backend, "value", value="Qwen"):
+        refs = {DEFAULT_REFERENCE}
+        refs.update(p.name for p in (data / "reference").glob("*") if p.is_dir() and not p.name.startswith("_"))
+        with ui.row().classes("w-full"):
+            reference = ui.select(sorted(refs), label="Референс", value=DEFAULT_REFERENCE).classes("grow basis-64")
+            ui.label("Кадров в блоке")
+            frames = ui.toggle([2, 4, 8], value=4)
+            full = ui.switch("Весь текст сразу")
+        ui.label("CUDA · русский · 24 кГц. Подача текста по шагам или целиком; оба режима возвращают блоки PCM.")
+        ui.label("Референс: reference/<имя>/data.wav (моно, до 30 с) и data.lab (UTF-8, до 600 знаков).")
+        with ui.expansion("Технические настройки Qwen", icon="tune").classes("w-full"):
+            model = ui.input(f"Каталог весов относительно {data}", value=QWEN_MODEL).classes("w-full")
             with ui.row():
-                actions.append(ui.button("Загрузить", on_click=partial(submit, "load")).props("flat"))
-                models = ui.row()
+                q_limit = ui.number("Лимит знаков Qwen", value=600, min=1, max=600)
+                q_warm = ui.checkbox("Прогрев Qwen", value=True)
+    with ui.card().classes("w-full"):
+        with ui.row():
+            actions.append(ui.button("Загрузить", on_click=partial(submit, "load")).props("flat"))
+            memory = ui.label().classes("text-slate-600")
+            models = ui.row()
         editor.on_value_change(count)
-        limit.on_value_change(count)
+        controls = (backend, reference, frames, full, q_limit, q_warm, model, ru_voice, en_voice, device, warm, ru, en)
+        for control in (*controls, limit):
+            control.on_value_change(switch)
         count()
         with ui.row():
             actions.append(
@@ -197,8 +235,13 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             ui.label(clip.text).classes("text-base font-medium")
             level = "LUFS недоступны" if clip.lufs is None else f"{clip.lufs:.2f} LUFS"
             setup = "повторное использование" if clip.setup_s is None else f"подготовка {clip.setup_s:.2f} с"
+            if isinstance(config, QwenSettings):
+                mode = "весь текст" if config.non_streaming_mode else "по шагам"
+                voice = f"{config.reference.name} · блок {config.chunk_size} · {mode}"
+            else:
+                voice = f"{config.ru_voice} / {config.en_voice if clip.english_loaded else 'без EN'}"
             ui.label(
-                f"{config.backend} · {config.ru_voice} / {config.en_voice if clip.english_loaded else 'без EN'} · "
+                f"{config.backend} · {voice} · первый PCM {clip.first_pcm_s:.3f} с · "
                 f"{config.device} · {clip.duration_s:.2f} с · {clip.sample_rate} Гц · "
                 f"{level} · синтез {clip.synthesis_s:.3f} с · RTF {clip.rtf:.3f} · {setup}"
             ).classes("text-slate-600")
@@ -236,7 +279,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         history = ui.column().classes("w-full")
 
     last_history: tuple[tuple[str, ...], str | None, str | None] | None = None
-    last_models: tuple[Settings, ...] | None = None
+    last_models: tuple[Config, ...] | None = None
 
     def refresh() -> None:
         nonlocal last_history, last_models
@@ -254,7 +297,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             with models:
                 for config in snap.loaded:
                     ui.button(
-                        f"Выгрузить · {config.device} · {config.max_chars}",
+                        f"Выгрузить {config.backend} · {config.device} · {config.max_chars}",
                         on_click=partial(submit, "unload", loaded=config),
                     ).props("outline").tooltip(str(config))
                 if snap.loaded:
@@ -288,8 +331,17 @@ def run_app(data: Path, port: int) -> None:
     script = Path(__file__).with_name("player.js").read_text(encoding="utf-8")
     configure_logging(LoggingConfig(application="ttslab-gui"))
     controller = Controller(logger=get_logger(tool="tts_gui"))
+
+    def stop() -> None:
+        controller.request_shutdown()
+        app.shutdown()
+
+    def handle_interrupts() -> None:
+        # Register after Uvicorn installs its handlers so repeated Ctrl+C cannot skip cleanup.
+        asyncio.get_running_loop().add_signal_handler(signal.SIGINT, stop)
+
     try:
-        app.config.socket_io_js_transports = ["polling"]
+        app.on_startup(handle_interrupts)
         app.on_shutdown(controller.shutdown)
         routes(controller)
 
@@ -299,8 +351,6 @@ def run_app(data: Path, port: int) -> None:
             build_ui(controller, data, phrases, devices)
 
         ui.run(host="127.0.0.1", port=port, title="TTSlab · Сравнение речи", language="ru", reload=False, show=False)
-    except KeyboardInterrupt:
-        pass
     finally:
         controller.shutdown()
         shutdown_logging()

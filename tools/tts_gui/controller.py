@@ -4,15 +4,17 @@ import time
 import threading
 from typing import Literal
 from pathlib import Path
-from contextlib import suppress
+from contextlib import closing, suppress
 from collections import OrderedDict
 from dataclasses import field, replace, dataclass
+from collections.abc import Generator
 
 from lumivox_core.logger import Logger
 
+from lumivox_ttslab.qwen import QwenTTS
 from lumivox_ttslab.silero import SileroTTS
 
-from .results import Result, Settings
+from .results import Config, Result, Settings, QwenSettings
 
 Action = Literal["load", "generate", "unload", "all"]
 Slot = Literal["A", "B"]
@@ -23,7 +25,7 @@ _HISTORY_LIMIT = 12
 class Attempt:
     owner: str
     action: Action
-    settings: Settings
+    settings: Config
     text: str = ""
     _cancelled: threading.Event = field(default_factory=threading.Event, compare=False, repr=False)
 
@@ -33,7 +35,7 @@ class Snapshot:
     status: str
     busy: bool
     error: str | None
-    loaded: tuple[Settings, ...]
+    loaded: tuple[Config, ...]
     vram: str
     history: tuple[Result, ...]
     a: str | None
@@ -42,20 +44,31 @@ class Snapshot:
 
 @dataclass(slots=True)
 class _Instance:
-    settings: Settings
-    model: SileroTTS
+    settings: Config
+    model: SileroTTS | QwenTTS
     english_loaded: bool
     warnings: tuple[str, ...]
 
+    def blocks(self, text: str, config: Config) -> Generator[bytes]:
+        if isinstance(self.model, QwenTTS):
+            yield from self.model.synthesize(text)
+        else:
+            assert isinstance(config, Settings)
+            yield from self.model.synthesize(text, ru_voice=config.ru_voice, en_voice=config.en_voice)
+
+
+class _SetupError(RuntimeError):
+    """Safe user-facing diagnostics without exception details or input data."""
+
 
 class Controller:
-    """Serialized owner-scoped lifecycle for the GUI's warm Silero models."""
+    """Serialized owner-scoped lifecycle for the GUI's warm models."""
 
     def __init__(self, logger: Logger) -> None:
         self._logger = logger.bind(module="ttslab")
         self._lock = threading.RLock()
         self._idle = threading.Condition(self._lock)
-        self._instances: OrderedDict[Settings, _Instance] = OrderedDict()
+        self._instances: OrderedDict[Config, _Instance] = OrderedDict()
         self._estimates: dict[tuple[str, str, bool], int] = {}
         self._vram = "VRAM · нет данных"
         self._history: list[Result] = []
@@ -66,7 +79,7 @@ class Controller:
         self._error: str | None = None
         self._shutdown = False
 
-    def claim(self, owner: str, action: Action, settings: Settings, text: str = "") -> Attempt:
+    def claim(self, owner: str, action: Action, settings: Config, text: str = "") -> Attempt:
         if action not in ("load", "generate", "unload", "all"):
             raise ValueError("Неизвестное действие")
         if action == "generate":
@@ -104,25 +117,28 @@ class Controller:
                 self._check_cancelled(attempt)
                 with self._lock:
                     self._status = "Синтез"
-                started = time.monotonic()
-                chunks = []
                 config = attempt.settings
                 if config.device != instance.settings.device:
                     config = replace(config, device=instance.settings.device)
-                for chunk in instance.model.synthesize(
-                    attempt.text, ru_voice=config.ru_voice, en_voice=config.en_voice
-                ):
-                    self._check_cancelled(attempt)
-                    chunks.append(chunk)
-                pcm = b"".join(chunks)
+                chunks = []
+                first_pcm_s = None
+                started = time.monotonic()
+                with closing(instance.blocks(attempt.text, config)) as stream:
+                    for chunk in stream:
+                        if chunk:
+                            if first_pcm_s is None:
+                                first_pcm_s = time.monotonic() - started
+                            chunks.append(chunk)
+                        self._check_cancelled(attempt)
                 synthesis_s = time.monotonic() - started
                 self._check_cancelled(attempt)
-                if not pcm:
+                if first_pcm_s is None:
                     raise ValueError("Синтез не вернул аудио")
                 result = Result(
                     text=attempt.text,
                     settings=config,
-                    pcm=pcm,
+                    pcm=b"".join(chunks),
+                    first_pcm_s=first_pcm_s,
                     sample_rate=instance.model.sample_rate,
                     synthesis_s=synthesis_s,
                     setup_s=setup_s,
@@ -165,7 +181,8 @@ class Controller:
                 if not self._running:
                     self._active = None
 
-    def shutdown(self) -> None:
+    def request_shutdown(self) -> None:
+        """Stop accepting work and cancel the worker before the server drains connections."""
         with self._lock:
             self._shutdown = True
             if self._active is not None:
@@ -173,6 +190,10 @@ class Controller:
                 if not self._running:
                     self._active = None
             self._status = "Завершение"
+
+    def shutdown(self) -> None:
+        self.request_shutdown()
+        with self._lock:
             while self._running:
                 self._idle.wait()
         self._unload_all()
@@ -215,7 +236,14 @@ class Controller:
             self._history.clear()
             self._pins = {"A": None, "B": None}
 
-    def _get_instance(self, settings: Settings, attempt: Attempt) -> tuple[_Instance, float | None]:
+    def _get_instance(self, settings: Config, attempt: Attempt) -> tuple[_Instance, float | None]:
+        if isinstance(settings, QwenSettings):
+            if not settings.reference.resolve().is_relative_to(settings.reference.parent.resolve()):
+                raise _SetupError("Референс должен находиться в reference/.")
+            if not settings.model_path.is_dir():
+                raise _SetupError("Укажите существующий каталог весов Qwen.")
+            if not all((settings.reference / name).is_file() for name in ("data.wav", "data.lab")):
+                raise _SetupError("Проверьте data.wav и data.lab в каталоге выбранного референса.")
         settings = self._resolve_settings(settings)
         with self._lock:
             cached = self._instances.get(settings)
@@ -224,10 +252,21 @@ class Controller:
                 return cached, None
             self._status = "Загрузка и прогрев" if settings.warmup else "Загрузка"
         self._check_cancelled(attempt)
-        english_loaded = settings.english_path is not None and settings.english_path.is_file()
+        english_loaded = False
+        warnings: tuple[str, ...] = ()
+        load = settings
+        if isinstance(settings, QwenSettings):
+            # The adapter binds the reference and decoding settings at construction.
+            for previous in self.snapshot().loaded:
+                if isinstance(previous, QwenSettings):
+                    self._unload(previous)
+        else:
+            english_loaded = settings.english_path is not None and settings.english_path.is_file()
+            if not english_loaded:
+                load = replace(settings, english_path=None)
+                warnings = ("Английские веса не найдены; английские фрагменты недоступны.",)
         key = (settings.backend, settings.device, english_loaded)
         estimate = self._estimates.get(key, 0)
-        load = settings if english_loaded else replace(settings, english_path=None)
         started = time.monotonic()
         while True:
             self._check_cancelled(attempt)
@@ -244,7 +283,6 @@ class Controller:
                     raise RuntimeError("Недостаточно памяти для загрузки модели") from None
                 self._check_cancelled(attempt)
         setup_s = time.monotonic() - started
-        warnings = () if english_loaded else ("Английские веса не найдены; английские фрагменты недоступны.",)
         free_after = self._available(settings.device)
         if free_before is not None and free_after is not None:
             self._estimates[key] = max(0, free_before - free_after)
@@ -259,18 +297,33 @@ class Controller:
         return instance, setup_s
 
     @staticmethod
-    def _resolve_settings(settings: Settings) -> Settings:
+    def _resolve_settings(settings: Config) -> Config:
         # Voice selection belongs to a request, never to the resident packages.
         device = settings.device
         if device == "cuda":
             import torch
 
+            if not torch.cuda.is_available():
+                raise _SetupError("CUDA недоступна. Проверьте драйвер NVIDIA или выберите Silero на CPU.")
             device = f"cuda:{torch.cuda.current_device()}"
+        if isinstance(settings, QwenSettings):
+            return replace(settings, device=device)
         return Settings(
             settings.ru_path, settings.english_path, device, settings.warmup, settings.max_chars, settings.backend
         )
 
-    def _construct(self, settings: Settings) -> SileroTTS:
+    def _construct(self, settings: Config) -> SileroTTS | QwenTTS:
+        if isinstance(settings, QwenSettings):
+            return QwenTTS(
+                settings.model_path,
+                reference_audio=settings.reference / "data.wav",
+                reference_text=settings.reference / "data.lab",
+                warmup=settings.warmup,
+                max_chars=settings.max_chars,
+                chunk_size=settings.chunk_size,
+                non_streaming_mode=settings.non_streaming_mode,
+                logger=self._logger,
+            )
         if settings.backend != "Silero":
             raise ValueError(f"Неизвестный движок: {settings.backend}")
         return SileroTTS(
@@ -293,7 +346,7 @@ class Controller:
         memory = self._gpu_memory(device)
         return memory[0] if memory else None
 
-    def _unload(self, settings: Settings) -> None:
+    def _unload(self, settings: Config) -> None:
         settings = self._resolve_settings(settings)
         with self._lock:
             instance = self._instances.pop(settings, None)
@@ -364,6 +417,15 @@ class Controller:
     def _safe_error(cls, attempt: Attempt, exc: Exception) -> str:
         if cls._memory_pressure(exc):
             return "Недостаточно памяти для загрузки модели"
+        if isinstance(exc, _SetupError):
+            return str(exc)
+        if isinstance(attempt.settings, QwenSettings):
+            if isinstance(exc, ImportError):
+                return "Не удалось импортировать зависимости Qwen. Проверьте установку дополнения [qwen] и SoX."
+            if "duration limit" in str(exc) or "generation context" in str(exc):
+                return "Сократите текст или референс: превышен контекст Qwen или лимит 60 с."
+            if isinstance(exc, (OSError, ValueError)) or "SoundFile" in type(exc).__name__:
+                return "Проверьте веса Qwen, моно data.wav до 30 с и data.lab (UTF-8, 1–600 знаков)."
         if isinstance(exc, FileNotFoundError):
             return "Файл модели не найден. Проверьте путь к весам."
         if "SHA-256" in str(exc):

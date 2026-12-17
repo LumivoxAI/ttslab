@@ -21,10 +21,10 @@ just sync
 uv run python -c 'from lumivox_ttslab import write_wav; write_wav("silence.wav", bytes(9600), sample_rate=48000)'
 ```
 
-Run `just gui` to [compare local Silero runs](doc/en/development.md#listening-tool)
-in a browser at `http://127.0.0.1:8080`. The Russian UI, NiceGUI and TOML writer
+Run `just gui` to [compare Silero and CUDA Qwen](doc/en/development.md#listening-tool)
+in a browser at `http://127.0.0.1:8080`. Stop with Ctrl+C. The Russian UI, NiceGUI and TOML writer
 are development-only; the library does not play audio.
-Switch among five Russian and 118 English speakers without reloading weights.
+Silero switches among five Russian and 118 English speakers without reloading weights.
 The same choices are available per request via `tts.synthesize(text, ru_voice="aidar", en_voice="en_7")`.
 
 [Development](doc/en/development.md) · [Разработка](doc/ru/development.md) · [Agent skill](doc/llm/lumivox-ttslab/SKILL.md) · [Project guide](AGENTS.md)
@@ -34,7 +34,7 @@ Silero and Qwen consumer setup, supported behavior and model limitations: see th
 
 The independent `[qwen]` extra adds [Russian Qwen3-TTS streaming](doc/en/index.md#stream-russian-speech-with-qwen3-tts)
 on CUDA. Pass a complete phrase and a local voice reference to `QwenTTS`;
-consume 24 kHz mono S16LE blocks as they arrive. Set `HF_HUB_OFFLINE=1` before
-starting Python. No playback or incremental text input.
+consume 24 kHz mono S16LE blocks as they arrive. Weights and references are
+loaded locally. No playback or incremental text input.
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.
