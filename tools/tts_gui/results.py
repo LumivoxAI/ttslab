@@ -14,6 +14,7 @@ from importlib.metadata import version
 import tomli_w
 
 from lumivox_ttslab import NormalizationResult, write_wav, measure_loudness, normalize_loudness
+from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 
 _VERSION = version("lumivox-ttslab")
@@ -88,6 +89,7 @@ class Result:
     english_loaded: bool
     warnings: tuple[str, ...] = ()
     stem: str = field(default_factory=lambda: f"tts-{time.time_ns()}-{uuid.uuid4().hex[:8]}")
+    generation: QwenGeneration | None = None
 
     lufs: float | None = field(init=False)
 
@@ -141,6 +143,15 @@ def metadata(result: Result) -> bytes:
     config = result.settings
     if isinstance(config, QwenSettings):
         document["model"] = {"reference": config.reference.name, "language": "Russian"}
+        if result.generation is not None:
+            document["generation"] = {
+                "seed": result.generation.seed,
+                "temperature": result.generation.temperature,
+                "top_k": result.generation.top_k,
+                "top_p": result.generation.top_p,
+                "do_sample": result.generation.do_sample,
+                "repetition_penalty": result.generation.repetition_penalty,
+            }
         document["settings"].update(
             model_path=str(config.model_path), chunk_size=config.chunk_size, conditioning=config.conditioning
         )

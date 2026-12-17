@@ -9,6 +9,10 @@ Silero supports CPU and CUDA. Construction warms available voices by default;
 use a context manager to release them. Run `just benchmark` with both local
 weights for the [assistant latency and VRAM baseline](.agent/research/assistant.md).
 
+The optional `[accent]` extra [marks Russian stress and restores ё](doc/en/index.md#prepare-russian-pronunciation)
+with local RUAccent Small on CPU. Keep the written original and pass the prepared
+object to Silero instead of running two accentuators.
+
 The optional `[loudness]` extra provides `measure_loudness` and
 `normalize_loudness` for complete mono S16LE recordings without a model.
 [Match recordings](doc/en/index.md#measure-and-match-completed-recordings)
@@ -24,6 +28,7 @@ uv run python -c 'from lumivox_ttslab import write_wav; write_wav("silence.wav",
 Run `just gui` to [compare Silero and CUDA Qwen](doc/en/development.md#listening-tool)
 in a browser at `http://127.0.0.1:8080`. Stop with Ctrl+C. The Russian UI, NiceGUI and TOML writer
 are development-only; the library does not play audio.
+For a local blind listening session, see the [Qwen Parity A/B test](doc/en/development.md#blind-parity-test).
 Silero switches among five Russian and 118 English speakers without reloading weights.
 The same choices are available per request via `tts.synthesize(text, ru_voice="aidar", en_voice="en_7")`.
 
@@ -35,6 +40,9 @@ Silero and Qwen consumer setup, supported behavior and model limitations: see th
 The independent `[qwen]` extra adds [Russian Qwen3-TTS streaming](doc/en/index.md#stream-russian-speech-with-qwen3-tts)
 on CUDA. Pass a complete phrase and a local voice reference to `QwenTTS`;
 consume 24 kHz mono S16LE blocks as they arrive. Weights and references are
-loaded locally. No playback or incremental text input.
+loaded locally. No playback or incremental text input. Generation uses a fixed
+seed by default (`QwenGeneration(seed=42, ...)`) and exposes sampling controls
+with per-request overrides; this is replay-oriented, not a speaker-identity
+guarantee across texts. See the [API guide](doc/en/index.md#reproducible-qwen-generation).
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

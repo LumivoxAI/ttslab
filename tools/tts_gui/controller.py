@@ -11,7 +11,7 @@ from collections.abc import Generator
 
 from lumivox_core.logger import Logger
 
-from lumivox_ttslab.qwen import QwenTTS
+from lumivox_ttslab.qwen import QwenTTS, QwenGeneration
 from lumivox_ttslab.silero import SileroTTS
 
 from .results import Config, Result, Settings, QwenSettings
@@ -27,6 +27,7 @@ class Attempt:
     action: Action
     settings: Config
     text: str = ""
+    generation: QwenGeneration | None = None
     _cancelled: threading.Event = field(default_factory=threading.Event, compare=False, repr=False)
 
 
@@ -49,9 +50,9 @@ class _Instance:
     english_loaded: bool
     warnings: tuple[str, ...]
 
-    def blocks(self, text: str, config: Config) -> Generator[bytes]:
+    def blocks(self, text: str, config: Config, generation: QwenGeneration | None = None) -> Generator[bytes]:
         if isinstance(self.model, QwenTTS):
-            yield from self.model.synthesize(text)
+            yield from self.model.synthesize(text, generation=generation)
         else:
             assert isinstance(config, Settings)
             yield from self.model.synthesize(text, ru_voice=config.ru_voice, en_voice=config.en_voice)
@@ -79,7 +80,9 @@ class Controller:
         self._error: str | None = None
         self._shutdown = False
 
-    def claim(self, owner: str, action: Action, settings: Config, text: str = "") -> Attempt:
+    def claim(
+        self, owner: str, action: Action, settings: Config, text: str = "", generation: QwenGeneration | None = None
+    ) -> Attempt:
         if action not in ("load", "generate", "unload", "all"):
             raise ValueError("Неизвестное действие")
         if action == "generate":
@@ -92,7 +95,7 @@ class Controller:
                 raise RuntimeError("Контроллер завершил работу")
             if self._active is not None:
                 raise RuntimeError("Другое действие уже выполняется")
-            attempt = Attempt(owner, action, settings, text)
+            attempt = Attempt(owner, action, settings, text, generation)
             self._active = attempt
             self._error = None
             self._status = {
@@ -123,7 +126,7 @@ class Controller:
                 chunks = []
                 first_pcm_s = None
                 started = time.monotonic()
-                with closing(instance.blocks(attempt.text, config)) as stream:
+                with closing(instance.blocks(attempt.text, config, attempt.generation)) as stream:
                     for chunk in stream:
                         if chunk:
                             if first_pcm_s is None:
@@ -144,6 +147,7 @@ class Controller:
                     setup_s=setup_s,
                     english_loaded=instance.english_loaded,
                     warnings=instance.warnings,
+                    generation=attempt.generation,
                 )
             elif attempt.action == "unload":
                 self._unload(attempt.settings)

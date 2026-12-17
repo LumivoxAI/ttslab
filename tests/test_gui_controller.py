@@ -11,6 +11,7 @@ import pytest
 from lumivox_core.logger import Logger
 
 from tools.tts_gui import controller
+from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import SileroTTS
 from tools.tts_gui.results import Config, Result, Settings, QwenSettings, metadata
 
@@ -314,7 +315,9 @@ def test_qwen_stream_lifecycle(ctl: controller.Controller, tmp_path: Path, monke
         def __init__(self, path: Path, **options: object) -> None:
             events.append(f"load {options['chunk_size']}")
 
-        def synthesize(self, text: str) -> Iterator[bytes]:
+        def synthesize(self, text: str, *, generation: QwenGeneration | None = None) -> Iterator[bytes]:
+            if generation is not None:
+                events.append(f"synthesize {generation.seed}")
             try:
                 yield b""
                 if cancel:
@@ -333,8 +336,17 @@ def test_qwen_stream_lifecycle(ctl: controller.Controller, tmp_path: Path, monke
     assert ctl.execute(cancel) is None
     assert events == ["load 4", "end"] and not ctl.snapshot().history
     cancel = None
-    _, clip = run(ctl, "generate", config, "Привет")
+    generation = QwenGeneration(seed=123, temperature=0.7, top_k=20, top_p=0.8, do_sample=True, repetition_penalty=1.1)
+    attempt = ctl.claim("owner", "generate", config, "Привет", generation=generation)
+    clip = ctl.execute(attempt)
     assert clip and clip.setup_s is None and clip.pcm == b"abcd"
+    assert clip.generation == generation and events[-3:] == ["synthesize 123", "continued", "end"]
+    changed = QwenGeneration(seed=456)
+    repeated = ctl.execute(ctl.claim("owner", "generate", config, "Привет", generation=changed))
+    assert repeated and repeated.setup_s is None and repeated.generation == changed
+    replay = ctl.execute(ctl.claim("owner", "generate", config, "Привет", generation=clip.generation))
+    assert replay and replay.setup_s is None and replay.generation == clip.generation
+    assert events.count("load 4") == 1
     ctl.pin("A", clip.stem)
     run(ctl, "load", replace(config, chunk_size=8, non_streaming_mode=True))
     assert events[-2:] == ["close", "load 8"]
@@ -343,4 +355,5 @@ def test_qwen_stream_lifecycle(ctl: controller.Controller, tmp_path: Path, monke
     info = tomllib.loads(payload)
     assert info["model"]["reference"] == "voice" and "private" not in payload
     assert info["settings"]["conditioning"] == "stepwise" and info["settings"]["chunk_size"] == 4
+    assert info["generation"]["seed"] == 123 and info["generation"]["top_p"] == 0.8
     assert 0 <= info["first_pcm_s"] <= info["synthesis_s"]

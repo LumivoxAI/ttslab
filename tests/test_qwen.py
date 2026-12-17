@@ -18,6 +18,7 @@ def engine(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Mock:
     model.generate_voice_clone_streaming.side_effect = lambda **kwargs: blocks()
     model.prepare.side_effect = lambda *args: object()
     monkeypatch.setattr(qwen, "_load", lambda path: model)
+    monkeypatch.setattr(qwen, "_cuda_rng", Mock())
     monkeypatch.setattr(qwen, "_prepare", model.prepare)
     model.audio = tmp_path / "reference.wav"
     model.audio.write_bytes(b"first")
@@ -60,6 +61,27 @@ def test_warm_voice_and_content_invalidation(engine: Mock) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"seed": -1},
+        {"seed": 2**32},
+        {"seed": True},
+        {"top_k": 1.5},
+        {"top_k": -1},
+        {"temperature": 0},
+        {"temperature": float("nan")},
+        {"top_p": 0},
+        {"top_p": 1.01},
+        {"repetition_penalty": float("inf")},
+        {"do_sample": 1},
+    ],
+)
+def test_invalid_generation(options: dict[str, Any]) -> None:
+    with pytest.raises((ValueError, TypeError), match=next(iter(options))):
+        qwen.QwenGeneration(**options)
+
+
 def test_stress_and_bounds(engine: Mock) -> None:
     raw = "з+амок, зам+ок; за́мок, +Аня! Ёж, +ё, м+у́ка, 2+2, C++"
     with make(engine, max_chars=len(raw)) as tts:
@@ -71,6 +93,37 @@ def test_stress_and_bounds(engine: Mock) -> None:
         assert engine.generate_voice_clone_streaming.call_args.kwargs["text"] == (
             "за́мок, замо́к; за́мок, А́ня! Ёж, ё́, му́ка, 2+2, C++"
         )
+
+
+def test_phrase_rng_replay_and_failure(engine: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
+    from random import Random
+
+    rng = Random(10)
+    cuda = Mock(get_state=rng.getstate, set_state=rng.setstate, manual_seed=rng.seed)
+    monkeypatch.setattr(qwen, "_cuda_rng", lambda: cuda)
+    monkeypatch.setattr("secrets.randbits", Mock(side_effect=[0, 2**32 - 1]))
+
+    def samples(**kwargs: Any) -> Iterator[Any]:
+        for _ in range(2):
+            value = rng.random()
+            if kwargs["text"] == "ошибка":
+                raise RuntimeError("sampling failed")
+            yield np.array([value]), 24000, {"total_steps_so_far": 1}
+
+    engine.generate_voice_clone_streaming.side_effect = samples
+    randomize = qwen.QwenGeneration(seed=None)
+    with make(engine, generation=qwen.QwenGeneration(seed=0)) as tts:
+        stream = tts.synthesize("тест")
+        first = next(stream)
+        rng.random()
+        before = rng.getstate()
+        original = [first, *stream]
+        assert original == list(tts.synthesize("тест", generation=randomize))
+        assert original != list(tts.synthesize("тест", generation=randomize))
+        with pytest.raises(RuntimeError, match="sampling failed"):
+            next(tts.synthesize("ошибка"))
+        assert rng.getstate() == before
+        assert original == list(tts.synthesize("тест"))
 
 
 def test_interruption_never_drains_or_resumes_stale_audio(engine: Mock) -> None:

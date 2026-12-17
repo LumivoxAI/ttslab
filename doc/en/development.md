@@ -29,6 +29,13 @@ See the [consumer guide](index.md) for upstream URLs, hashes and license.
 `just build` builds the wheel and source archive without local source overrides.
 See the [agent guide](../../AGENTS.md).
 
+## Russian pronunciation test
+
+Follow [setup](index.md#prepare-russian-pronunciation) using
+`../data/model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a` and the Russian
+Silero artifact above. Run `uv run --extra accent --extra silero --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_accent.py`.
+Omit `--with onnxruntime-gpu==1.25.1` outside the Lumivox workspace; the accentor uses CPU either way.
+
 ## Qwen CUDA test
 
 Use the [Qwen setup](index.md#stream-russian-speech-with-qwen3-tts). Under
@@ -65,7 +72,13 @@ model test layout. Select Qwen, set the snapshot directory if needed, and pick a
 `reference/<id>/data.wav` and `data.lab` pair (default `yuliya_gorokhova_v2_short`).
 Reload the page to discover new directories. Qwen uses the default CUDA device,
 1–600 trimmed characters and up to 60 s. Choose 2/4/8 codec frames (default 4)
-and stepwise (`None`, default) or full-text conditioning. Both stream to the worker;
+and stepwise (`None`, default) or full-text conditioning. The generation controls
+set temperature, top-k, top-p, repetition penalty, sampling and seed; defaults are
+0.9, 50, 1.0, 1.05, on and 42. A numeric seed replays a run under the same model,
+reference and environment. Auto-seed chooses a new numeric seed for each generation;
+copy the displayed seed to replay it. Do not expect speaker identity across different
+texts. Talker settings do not make predictor output deterministic. Avoid unrelated
+concurrent sampling on the same GPU. Both stream to the worker;
 playback waits for completion. New Qwen settings replace the previous Qwen instance.
 
 Load explicitly or generate twice to check reuse. Setup includes optional warmup.
@@ -82,6 +95,20 @@ the latter includes text and local paths. History is shared by all tabs, in RAM
 only, up to 12 runs including pins across engines. WAV always contains original audio;
 TOML identifies the reference without its audio or transcript. The oldest unpinned run expires first.
 Clearing removes pins too. This is a single-developer tool, not a network service.
+
+## Blind Parity test
+
+Use the [Qwen CUDA test](#qwen-cuda-test) setup and pinned local reference.
+Run `uv run --extra qwen --with onnxruntime-gpu==1.25.1 python .agent/research/parity_render.py`
+(omit `--with onnxruntime-gpu==1.25.1` outside the workspace; optional `--data ROOT`).
+Each run creates a private directory under `ROOT/study` and prints its path.
+Serve it with `python .agent/research/parity_ab.py DIRECTORY` and open
+`http://127.0.0.1:18761/`. Stop with Ctrl+C. No GPU is needed for replay.
+
+Compare 12 level-matched ICL vs X-Vector pairs, both Parity. Each uses one text
+and seed; the first mode is randomized and balanced. Replay either or both.
+Answers autosave to `answers.json`; use Back to revise before revealing scores.
+Reopen the same directory to resume. Keep the key and all recordings local.
 
 ## Benchmark
 

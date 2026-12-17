@@ -77,14 +77,16 @@ export QWEN_TEXT=/local/voice/data.lab
 ```python
 import os
 from contextlib import closing
-from lumivox_ttslab.qwen import QwenTTS
+from lumivox_ttslab.qwen import QwenGeneration, QwenTTS
 
+profile = QwenGeneration(seed=42, temperature=0.9, top_k=50, top_p=1.0,
+                         do_sample=True, repetition_penalty=1.05)
 with QwenTTS(os.environ["QWEN_MODEL"], reference_audio=os.environ["QWEN_AUDIO"],
-             reference_text=os.environ["QWEN_TEXT"]) as tts:
+             reference_text=os.environ["QWEN_TEXT"], generation=profile) as tts:
     with closing(tts.synthesize("Скажи з+амок. На двери висит зам+ок.")) as stream:
         first = next(stream)
         assert tts.sample_rate == 24000 and first and len(first) % 2 == 0
-    with closing(tts.synthesize("Добрый день!")) as stream:
+    with closing(tts.synthesize("Добрый день!", generation=QwenGeneration(seed=7))) as stream:
         size = sum(map(len, stream))
         assert 0 < size <= 60 * tts.sample_rate * 2
         print(size // 2, "samples")
@@ -109,6 +111,69 @@ The first `next()` of a new utterance cancels the previous one. Use `closing`
 for early exits and consumer exceptions. Adapter `close()` is idempotent and
 waits only for the current block. Resuming an interrupted generator raises
 `concurrent.futures.CancelledError`; new synthesis after close raises `RuntimeError`.
+
+### Reproducible Qwen generation
+
+`QwenGeneration` is immutable.
+
+Defaults are `seed=42`, `temperature=0.9`, `top_k=50`, `top_p=1.0`,
+`do_sample=True` and `repetition_penalty=1.05`. Seeds are integers from 0 through
+4294967295, or `None` for a fresh random seed. Temperature and repetition penalty
+must be finite and greater than zero; `top_k` is an integer ≥ 0 (zero disables
+that limit), and `top_p` is in `(0, 1]`. Use `generation` on `QwenTTS` for an
+instance default, or pass it to `synthesize` to replace the complete settings for
+that request.
+
+The seed covers both Talker and Predictor. Other controls affect only Talker;
+Predictor still samples even with `do_sample=False`.
+Per-block CUDA RNG state is restored, so this does not seed the process globally.
+Avoid concurrent unrelated sampling on the same GPU while synthesizing. With the
+same inputs, settings and environment, a replay is intended to reproduce the
+same output; it does not preserve speaker identity across different text. For
+replay, use an explicit numeric seed (including in GUI auto-seed mode) and keep
+model, reference files and all other settings unchanged.
+
+## Prepare Russian pronunciation
+
+Use local [RUAccent Small](https://huggingface.co/ruaccent/accentuator-v2) (MIT)
+without a synthesizer. Download the trusted snapshot once outside the library:
+
+```sh
+uv add '/path/to/ttslab[accent]'
+export RUACCENT_DIR=/path/to/local/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a
+uvx --from huggingface_hub hf download ruaccent/accentuator-v2 \
+  --revision 570b67d7dd5f76feeccaee992aada4b3cd7aac3a --local-dir "$RUACCENT_DIR" \
+  --include 'homograph_small/*' 'stress_small/*' stress_patch.json.gz
+```
+
+Reuse one CPU instance (`threads=4` by default, positive; optional `logger=`).
+Missing model directories fail locally. Expand numbers and abbreviations first.
+
+```python
+import os
+from lumivox_ttslab.accent import RussianAccent
+
+accent = RussianAccent(os.environ["RUACCENT_DIR"])
+prepared = accent.prepare("Пока я в душе, выключи чайник.")
+assert "д+уше" in prepared.marked and "душе" in prepared.original
+```
+
+`AccentedText` retains the exact original. `.marked` restores ё and uses `+`
+before a stressed vowel. Manual `+` and combining acute marks take precedence.
+For Silero use `[accent,silero]`, set `SILERO_RU` as below and pass the object,
+not `.marked`, to disable native Russian stress, ё and homograph prediction:
+
+```python
+from lumivox_ttslab.silero import SileroTTS
+
+with SileroTTS(os.environ["SILERO_RU"]) as tts:
+    assert next(tts.synthesize(prepared))
+```
+
+The character limit includes marks. Pass the original string to bypass external
+processing. For the supported Qwen checkpoint only, pass `.marked` for conversion
+to combining accents. Do not assume other engines understand `+`. Check the text
+first, then listen: a correct mark does not guarantee correct speech.
 
 ## Synthesize with local Silero weights
 

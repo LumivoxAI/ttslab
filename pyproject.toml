@@ -27,6 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+accent = ["ruaccent==2.0.0", "onnxruntime==1.25.1"]
 loudness = ["loudness==0.2.0", "numpy>=2,<3"]
 qwen = [
     "faster-qwen3-tts==0.5.4",
@@ -85,7 +86,7 @@ follow_imports = "skip"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = "loudness"
+module = ["loudness", "ruaccent"]
 ignore_missing_imports = true
 
 [project.urls]

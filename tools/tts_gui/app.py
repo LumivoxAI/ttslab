@@ -1,6 +1,7 @@
 import json
 import signal
 import asyncio
+import secrets
 from typing import Literal
 from pathlib import Path
 from functools import partial
@@ -9,6 +10,7 @@ from fastapi import Response, HTTPException
 from nicegui import ui, app, run
 from lumivox_core.logger import LoggingConfig, get_logger, shutdown_logging, configure_logging
 
+from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 
 from .forms import QWEN_MODEL, DEFAULT_REFERENCE, settings, load_phrases, qwen_settings
@@ -64,11 +66,22 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         .q-expansion-item {max-width:100%;min-width:0}
     """)
 
+    profile = QwenGeneration()
+
+    def set_generation(generation: QwenGeneration) -> None:
+        auto_seed.set_value(False)
+        seed.set_value(generation.seed)
+        temperature.set_value(generation.temperature)
+        top_k.set_value(generation.top_k)
+        top_p.set_value(generation.top_p)
+        do_sample.set_value(generation.do_sample)
+        repetition_penalty.set_value(generation.repetition_penalty)
+
     def fill(name: str) -> None:
         if name in phrases:
             editor.set_value(phrases[name])
 
-    def restore(config: Config, text: str | None = None) -> None:
+    def restore(config: Config, text: str | None = None, generation: QwenGeneration | None = None) -> None:
         backend.set_value(config.backend)
         if isinstance(config, QwenSettings):
             model.set_value(str(config.model_path))
@@ -77,6 +90,8 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             full.set_value(bool(config.non_streaming_mode))
             q_warm.set_value(config.warmup)
             q_limit.set_value(config.max_chars)
+            if generation is not None:
+                set_generation(generation)
         else:
             ru.set_value(str(config.ru_path))
             en.set_value(str(config.english_path or ""))
@@ -117,17 +132,45 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             en_voice=en_voice.value,
         )
 
+    def selected_generation() -> QwenGeneration:
+        try:
+            value = seed.value
+            if auto_seed.value:
+                actual_seed = secrets.randbelow(2**32)
+            elif value is None or isinstance(value, bool) or int(value) != value:
+                raise ValueError("Начальное число должно быть целым от 0 до 4294967295")
+            else:
+                actual_seed = int(value)
+            k = top_k.value
+            if isinstance(k, bool) or k is None or int(k) != k:
+                raise ValueError("Top-k должно быть целым числом")
+            return QwenGeneration(
+                seed=actual_seed,
+                temperature=temperature.value,
+                top_k=int(k),
+                top_p=top_p.value,
+                do_sample=do_sample.value,
+                repetition_penalty=repetition_penalty.value,
+            )
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ValueError(f"Проверьте параметры генерации Qwen: {error}") from None
+
     async def submit(
         action: Literal["generate", "load", "unload", "all"],
         *,
         text: str | None = None,
         autoplay: bool = False,
         loaded: Config | None = None,
+        generation: QwenGeneration | None = None,
     ) -> None:
         nonlocal active
         try:
             config = loaded or selected()
-            token = controller.claim(client.id, action, config, text if text is not None else editor.value)
+            if action == "generate" and isinstance(config, QwenSettings) and loaded is None:
+                generation = selected_generation()
+            token = controller.claim(
+                client.id, action, config, text if text is not None else editor.value, generation=generation
+            )
         except (ValueError, RuntimeError) as error:
             ui.notify(str(error), type="negative")
             return
@@ -194,6 +237,20 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         refs.update(p.name for p in (data / "reference").glob("*") if p.is_dir() and not p.name.startswith("_"))
         with ui.row().classes("w-full"):
             reference = ui.select(sorted(refs), label="Референс", value=DEFAULT_REFERENCE).classes("grow basis-64")
+            seed = ui.number("Seed", value=profile.seed, min=0, max=4294967295).classes("w-36")
+            auto_seed = ui.checkbox("Авто", value=False).tooltip("Новый seed для каждой реплики")
+            seed.bind_enabled_from(auto_seed, "value", backward=lambda auto: not auto)
+            ui.button("Случайное число", on_click=lambda: seed.set_value(secrets.randbits(32))).props(
+                "flat"
+            ).bind_enabled_from(seed, "enabled")
+        with ui.row().classes("w-full"):
+            temperature = ui.number("Температура", value=profile.temperature).classes("w-32")
+            top_k = ui.number("Top-k (0 — выкл.)", value=profile.top_k, min=0).classes("w-36")
+            top_p = ui.number("Top-p", value=profile.top_p, min=0, max=1).classes("w-24")
+            repetition_penalty = ui.number("Штраф повторов", value=profile.repetition_penalty).classes("w-36")
+            do_sample = ui.checkbox("Сэмплирование", value=profile.do_sample)
+            ui.button("Сбросить параметры", on_click=lambda: set_generation(profile)).props("flat")
+        with ui.row().classes("w-full"):
             ui.label("Кадров в блоке")
             frames = ui.toggle([2, 4, 8], value=4)
             full = ui.switch("Весь текст сразу")
@@ -238,6 +295,12 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             if isinstance(config, QwenSettings):
                 mode = "весь текст" if config.non_streaming_mode else "по шагам"
                 voice = f"{config.reference.name} · блок {config.chunk_size} · {mode}"
+                if clip.generation is not None:
+                    g = clip.generation
+                    voice += (
+                        f" · seed {g.seed} · T {g.temperature:g} · top-k {g.top_k} · "
+                        f"top-p {g.top_p:g} · sample {g.do_sample} · повтор {g.repetition_penalty:g}"
+                    )
             else:
                 voice = f"{config.ru_voice} / {config.en_voice if clip.english_loaded else 'без EN'}"
             ui.label(
@@ -253,8 +316,18 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                 ui.button("B", on_click=lambda: pin("B", stem)).props("unelevated" if b == stem else "outline")
                 for ext in ("wav", "toml"):
                     ui.link(ext.upper(), f"/clips/{stem}.{ext}").props("download").classes("p-2 font-medium")
-                ui.button("В форму", on_click=lambda: restore(config, text)).props("flat")
-                ui.button("Повторить", on_click=lambda: submit("generate", text=text, loaded=config)).props("flat")
+                ui.button("Восстановить настройки", on_click=lambda: restore(config, text, clip.generation)).props(
+                    "flat"
+                )
+                ui.button(
+                    "Повторить",
+                    on_click=lambda: submit(
+                        "generate",
+                        text=text,
+                        loaded=config,
+                        generation=clip.generation,
+                    ),
+                ).props("flat")
                 ui.button("Удалить", on_click=lambda: controller.remove(stem), color="negative").props("flat")
             with ui.expansion("Параметры · " + stem).classes("w-full"):
                 ui.label(metadata(clip).decode()).classes("font-mono text-xs")

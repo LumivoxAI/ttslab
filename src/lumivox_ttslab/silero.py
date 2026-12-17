@@ -12,6 +12,8 @@ from collections.abc import Iterator
 
 from lumivox_core.logger import Logger
 
+from .accent import AccentedText
+
 if TYPE_CHECKING:
     import torch
 
@@ -19,7 +21,7 @@ _RU_SHA256 = "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50b2e"
 _EN_SHA256 = "02b71034d9f13bc4001195017bac9db1c6bb6115e03fea52983e8abcff13b665"
 RU_VOICES: Final = ("aidar", "baya", "kseniya", "xenia", "eugene")
 EN_VOICES: Final = tuple(f"en_{i}" for i in range(118))
-_WORD = re.compile(r"[a-zA-Z]+|[а-яА-ЯёЁ]+")
+_WORD = re.compile(r"[a-zA-Z]+|(?:\+(?=[аеёиоуыэюяАЕЁИОУЫЭЮЯ]))?[а-яА-ЯёЁ]+")
 _DIGITS = "ноль один два три четыре пять шесть семь восемь девять".split()
 _UNSUPPORTED = "Не могу озвучить этот фрагмент."
 
@@ -50,7 +52,7 @@ def _phrases(text: str) -> Iterator[tuple[str, str]]:
 class _Voice(Protocol):
     def to(self, device: str) -> None: ...
 
-    def apply_tts(self, *, text: str, speaker: str, sample_rate: int) -> "torch.Tensor": ...
+    def apply_tts(self, *, text: str, speaker: str, sample_rate: int, **options: bool) -> "torch.Tensor": ...
 
 
 def _load(path: Path, digest: str, device: str) -> _Voice:
@@ -144,13 +146,16 @@ class SileroTTS:
             # PackageImporter modules form cycles. Do not flush other users' CUDA cache.
             gc.collect()
 
-    def _render(self, speaker: str, text: str, remaining: int, *, ru_voice: str = "xenia") -> bytes:
+    def _render(
+        self, speaker: str, text: str, remaining: int, *, ru_voice: str = "xenia", prepared: bool = False
+    ) -> bytes:
         import torch
 
         model = self._russian
         if model is None:
             raise RuntimeError("SileroTTS is closed")
         if speaker.startswith("en_"):
+            prepared = False
             if self._english is None:
                 speaker, text = ru_voice, "Английский голос не установлен."
             else:
@@ -158,20 +163,37 @@ class SileroTTS:
         elif not re.search("[а-яА-Я]", text) or len(text) > self._max_chars:
             # Silero excludes even standalone ё. Digit expansion can exceed the limit.
             text = _UNSUPPORTED
+            prepared = False
         # CUDA JIT specialization fails on complex tensors (pytorch/pytorch#156814).
         # The executor flag is thread-local and restored on exit.
         with torch.inference_mode(), torch.jit.optimized_execution(False) if self._cuda else nullcontext():
-            audio = model.apply_tts(text=text, speaker=speaker, sample_rate=self.sample_rate)
+            if prepared:
+                audio = model.apply_tts(
+                    text=text,
+                    speaker=speaker,
+                    sample_rate=self.sample_rate,
+                    put_accent=False,
+                    put_yo=False,
+                    put_stress_homo=False,
+                    put_yo_homo=False,
+                )
+            else:
+                audio = model.apply_tts(text=text, speaker=speaker, sample_rate=self.sample_rate)
             if not 0 < audio.numel() <= remaining:
                 raise ValueError("invalid synthesized duration")
             pcm: bytes = audio.mul_(32767).clamp_(-32768, 32767).short().cpu().numpy().tobytes()
             return pcm
 
-    def synthesize(self, text: str, *, ru_voice: str = "xenia", en_voice: str = "en_0") -> Iterator[bytes]:
-        """Yield mono S16LE per script run using named RU_VOICES and EN_VOICES speakers."""
+    def synthesize(
+        self, text: str | AccentedText, *, ru_voice: str = "xenia", en_voice: str = "en_0"
+    ) -> Iterator[bytes]:
+        """Yield mono S16LE per script run. AccentedText replaces native Russian stress and ё prediction."""
         if ru_voice not in RU_VOICES or en_voice not in EN_VOICES:
             raise ValueError("unknown Silero voice for the selected language")
-        text = text.strip()
+        if isinstance(text, AccentedText):
+            text, prepared = text.marked.strip(), True
+        else:
+            text, prepared = text.strip(), False
         if not text:
             return
         if len(text) > self._max_chars:
@@ -180,6 +202,6 @@ class SileroTTS:
         for language, phrase in _phrases(text):
             speaker = en_voice if language == "en" else ru_voice
             with self._lock:
-                pcm = self._render(speaker, phrase, remaining, ru_voice=ru_voice)
+                pcm = self._render(speaker, phrase, remaining, ru_voice=ru_voice, prepared=prepared)
             remaining -= len(pcm) // 2
             yield pcm

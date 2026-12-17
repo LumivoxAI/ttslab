@@ -2,12 +2,15 @@
 
 import gc
 import re
+import math
+import secrets
 from io import BytesIO
 from types import TracebackType
 from typing import Any, Self, Final
 from pathlib import Path
 from threading import Lock
 from contextlib import suppress
+from dataclasses import dataclass
 from collections.abc import Generator
 from concurrent.futures import CancelledError
 
@@ -16,6 +19,66 @@ from lumivox_core.logger import Logger
 _STRESS = re.compile(r"(?<!\+)\+([аеёиоуыэюя])\u0301?", re.IGNORECASE)
 _MAX_FRAMES = 750  # 60 s at 12.5 Hz
 _PROBE = "Добрый день, чем я могу помочь?"
+_RNG_LOCK = Lock()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class QwenGeneration:
+    """Per-phrase CUDA seed and Talker sampling options. None draws a new seed per phrase."""
+
+    seed: int | None = 42
+    temperature: float = 0.9
+    top_k: int = 50
+    top_p: float = 1.0
+    do_sample: bool = True
+    repetition_penalty: float = 1.05
+
+    def __post_init__(self) -> None:
+        if self.seed is not None and (type(self.seed) is not int or not 0 <= self.seed < 2**32):
+            raise ValueError("seed must be a uint32 or None")
+        if type(self.top_k) is not int or self.top_k < 0:
+            raise ValueError("top_k must be a nonnegative integer")
+        if not isinstance(self.do_sample, bool):
+            raise TypeError("do_sample must be a bool")
+        for name, value in (
+            ("temperature", self.temperature),
+            ("top_p", self.top_p),
+            ("repetition_penalty", self.repetition_penalty),
+        ):
+            if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+        if self.top_p > 1:
+            raise ValueError("top_p must not exceed 1")
+
+
+def _cuda_rng() -> Any:
+    import torch
+
+    return torch.cuda.default_generators[torch.cuda.current_device()]
+
+
+def _seeded_blocks(engine: Any, stream: Any, seed: int | None) -> Generator[Any]:
+    # Both torch.multinomial and the captured Predictor use the default CUDA generator.
+    # Borrow it only while advancing the engine, never across a consumer yield.
+    rng = _cuda_rng()
+    state = None
+    while True:
+        with _RNG_LOCK:
+            previous = rng.get_state()
+            try:
+                if state is None:
+                    # Even with deferred warmup, graph capture must not consume phrase draws.
+                    engine.warmup()
+                    rng.manual_seed(secrets.randbits(32) if seed is None else seed)
+                else:
+                    rng.set_state(state)
+                block = next(stream, None)
+                if block is None:
+                    return
+                state = rng.get_state()
+            finally:
+                rng.set_state(previous)
+        yield block
 
 
 def _load(model: Path) -> Any:
@@ -65,6 +128,7 @@ class QwenTTS:
         max_chars: int = 600,
         chunk_size: int = 4,
         non_streaming_mode: bool | None = None,
+        generation: QwenGeneration = QwenGeneration(),
         logger: Logger | None = None,
     ) -> None:
         if not 1 <= max_chars <= 600:
@@ -74,6 +138,7 @@ class QwenTTS:
         self._max_chars = max_chars
         self._chunk_size = chunk_size
         self._mode = non_streaming_mode
+        self._generation = generation
         self._audio = Path(reference_audio).absolute()
         self._text = Path(reference_text).absolute()
         self._lock = Lock()
@@ -85,8 +150,7 @@ class QwenTTS:
         try:
             self._engine = _load(Path(model_path).resolve())
             if warmup:
-                self._engine.warmup()
-                for _ in self._decode(_PROBE):
+                for _ in self._decode(_PROBE, generation):
                     pass
             ready = True
         finally:
@@ -136,7 +200,7 @@ class QwenTTS:
                 raise ValueError("Qwen reference and text exceed the generation context")
         return self._prompt
 
-    def _decode(self, text: str) -> Generator[bytes]:
+    def _decode(self, text: str, generation: QwenGeneration) -> Generator[bytes]:
         import numpy as np
 
         stream = self._engine.generate_voice_clone_streaming(
@@ -145,12 +209,17 @@ class QwenTTS:
             language="Russian",
             non_streaming_mode=self._mode,
             chunk_size=self._chunk_size,
+            temperature=generation.temperature,
+            top_k=generation.top_k,
+            top_p=generation.top_p,
+            do_sample=generation.do_sample,
+            repetition_penalty=generation.repetition_penalty,
             # One extra frame distinguishes EOS at exactly 60 s from a truncated response.
             max_new_tokens=_MAX_FRAMES + 1,
         )
         remaining = self.sample_rate * 60
         try:
-            for audio, rate, timing in stream:
+            for audio, rate, timing in _seeded_blocks(self._engine, stream, generation.seed):
                 if timing["total_steps_so_far"] > _MAX_FRAMES or audio.size > remaining:
                     raise RuntimeError("Qwen generation truncated at duration limit")
                 if rate != self.sample_rate or audio.ndim != 1 or not audio.size or not np.isfinite(audio).all():
@@ -164,14 +233,14 @@ class QwenTTS:
         finally:
             stream.close()
 
-    def synthesize(self, text: str) -> Generator[bytes]:
-        """Yield mono S16LE blocks. Close the generator on early exit; supersession raises CancelledError."""
+    def synthesize(self, text: str, *, generation: QwenGeneration | None = None) -> Generator[bytes]:
+        """Yield mono S16LE with an optional one-phrase profile. Close early; supersession raises CancelledError."""
         phrase = text.strip()
         if not phrase:
             return
         if len(phrase) > self._max_chars:
             raise ValueError(f"text exceeds {self._max_chars} characters")
-        stream = self._decode(_STRESS.sub(r"\1" + "\u0301", phrase))
+        stream = self._decode(_STRESS.sub(r"\1" + "\u0301", phrase), generation or self._generation)
         with self._lock:
             if self._engine is None:
                 raise RuntimeError("QwenTTS is closed")

@@ -1,6 +1,6 @@
 ---
 name: lumivox-ttslab
-description: Установка lumivox-ttslab, синтез с Silero или потоковый синтез русской речи с Qwen3-TTS из локальных весов, измерение и нормализация громкости готового PCM или запись WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
+description: Установка lumivox-ttslab, расстановка русских ударений с RUAccent, синтез с Silero или потоковый синтез русской речи с Qwen3-TTS из локальных весов, измерение и нормализация громкости готового PCM или запись WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
 ---
 
 # TTSlab
@@ -38,14 +38,16 @@ export QWEN_TEXT=/local/voice/data.lab
 ```python
 import os
 from contextlib import closing
-from lumivox_ttslab.qwen import QwenTTS
+from lumivox_ttslab.qwen import QwenGeneration, QwenTTS
 
+profile = QwenGeneration(seed=42, temperature=0.9, top_k=50, top_p=1.0,
+                         do_sample=True, repetition_penalty=1.05)
 with QwenTTS(os.environ["QWEN_MODEL"], reference_audio=os.environ["QWEN_AUDIO"],
-             reference_text=os.environ["QWEN_TEXT"]) as tts:
+             reference_text=os.environ["QWEN_TEXT"], generation=profile) as tts:
     with closing(tts.synthesize("Скажи з+амок. На двери висит зам+ок.")) as stream:
         first = next(stream)
         assert tts.sample_rate == 24000 and first and len(first) % 2 == 0
-    with closing(tts.synthesize("Добрый день!")) as stream:
+    with closing(tts.synthesize("Добрый день!", generation=QwenGeneration(seed=7))) as stream:
         size = sum(map(len, stream))
         assert 0 < size <= 60 * tts.sample_rate * 2
         print(size // 2, "samples")
@@ -74,6 +76,23 @@ with QwenTTS(os.environ["QWEN_MODEL"], reference_audio=os.environ["QWEN_AUDIO"],
 закрытие ждёт только текущий блок. Продолжение прерванного генератора вызывает
 `concurrent.futures.CancelledError`, новый синтез после закрытия — `RuntimeError`.
 
+## Повторяемая генерация Qwen
+
+`QwenGeneration` неизменяем. Значения по умолчанию: `seed=42`, `temperature=0.9`,
+`top_k=50`, `top_p=1.0`, `do_sample=True`, `repetition_penalty=1.05`.
+Передайте объект в `QwenTTS(..., generation=...)` как настройку экземпляра по
+умолчанию или в `tts.synthesize(text, generation=...)` для полной замены настроек
+одной реплики. `seed` — целое от 0 до 4294967295 включительно или `None` для
+случайного значения; температура и штраф повтора — конечные числа >0; `top_k` —
+целое ≥0 (`0` отключает ограничение), `0 < top_p <= 1`.
+
+Seed действует на Talker и Predictor. Остальные параметры управляют только
+Talker: даже при `do_sample=False` Predictor продолжает выбирать токены случайно.
+После каждого блока адаптер восстанавливает состояние генератора CUDA. Не запускайте
+параллельно другие операции со случайной выборкой на том же GPU. Для повтора
+используйте тот же числовой seed, текст, модель, референс, настройки и окружение.
+В режиме «Авто» возьмите seed из результата. Одинаковый seed не гарантирует
+постоянства тембра на разных текстах.
 ## Измерение и выравнивание громкости готовых записей
 
 Установите `uv add '/path/to/ttslab[loudness]'` (NumPy и нативный wheel
@@ -108,6 +127,51 @@ assert result.input_lufs == level and result.gain_db < 0 and len(result.pcm) == 
 измеримая запись ослабляется до пика отсчётов ≤ −1 dBFS. Это не гарантия true peak.
 Проверяйте достигнутый уровень: ограничения, квантование и порог измерения
 могут помешать точному совпадению.
+
+## Подготовка русского произношения
+
+Используйте локальный [RUAccent Small](https://huggingface.co/ruaccent/accentuator-v2)
+(MIT) без синтезатора. Один раз скачайте доверенный снимок вне библиотеки:
+
+```sh
+uv add '/path/to/ttslab[accent]'
+export RUACCENT_DIR=/path/to/local/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a
+uvx --from huggingface_hub hf download ruaccent/accentuator-v2 \
+  --revision 570b67d7dd5f76feeccaee992aada4b3cd7aac3a --local-dir "$RUACCENT_DIR" \
+  --include 'homograph_small/*' 'stress_small/*' stress_patch.json.gz
+```
+
+Переиспользуйте один экземпляр на CPU (по умолчанию `threads=4`, число положительное;
+необязательный `logger=`). При отсутствии каталогов модели будет локальная ошибка.
+Сначала раскройте числа и сокращения.
+
+```python
+import os
+from lumivox_ttslab.accent import RussianAccent
+
+accent = RussianAccent(os.environ["RUACCENT_DIR"])
+prepared = accent.prepare("Пока я в душе, выключи чайник.")
+assert "д+уше" in prepared.marked and "душе" in prepared.original
+```
+
+`AccentedText` сохраняет точный оригинал. В `.marked` восстановлена ё, перед
+ударной гласной стоит `+`. Ручная разметка `+` и комбинируемым знаком ударения
+имеет приоритет. Для Silero установите `[accent,silero]`, задайте `SILERO_RU`,
+как описано ниже, и передайте объект, а не `.marked`, чтобы отключить встроенную
+расстановку ударений, ё и разрешение омографов в русском тексте:
+
+```python
+from lumivox_ttslab.silero import SileroTTS
+
+with SileroTTS(os.environ["SILERO_RU"]) as tts:
+    assert next(tts.synthesize(prepared))
+```
+
+Знаки ударения учитываются в лимите символов. Для обхода внешней обработки передайте
+исходную строку. Для поддерживаемой модели Qwen передайте `.marked`: адаптер
+преобразует `+` в комбинируемое ударение. Не рассчитывайте на поддержку `+` другими
+движками. Сначала проверьте разметку, потом прослушайте: верная метка не гарантирует
+правильного произношения.
 
 ## Синтез с локальными весами Silero
 
@@ -197,6 +261,22 @@ tomli-w и измерения громкости. Для семафоров POSI
 референса без аудио и расшифровки, `first_pcm_s` до первых непустых байтов на CPU,
 `synthesis_s` до исчерпания потока и `rtf` = время синтеза / длительность аудио.
 Замеры исключают подготовку и воспроизведение.
+
+## Слепое прослушивание Parity (только из клона)
+
+Для готового локального набора выполните `python .agent/research/parity_ab.py DIRECTORY`
+из клона и откройте `http://127.0.0.1:18761/`. Модель не загружается.
+Переслушивайте пару или отдельный вариант, выбирайте по интонации, меняйте ответы
+до раскрытия результатов. В 12 парах ICL и X-Vector порядок случайный и сбалансированный,
+громкость выровнена, текст и seed внутри пары совпадают. Для продолжения используйте
+тот же каталог; ответы — в `answers.json`. Не публикуйте сервер, ключ, записи и ответы.
+
+Для нового набора нужны окружение Qwen выше и строго закреплённые файлы проекта:
+точный снимок в `ROOT/model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stress-cf/c16b3af3db3095120efc1ebb73f6522442bcb3b1`
+и исходные `ROOT/reference/yuliya_gorokhova_v2_short/{data.wav,data.lab}`.
+Выполните `uv run --extra qwen python .agent/research/parity_render.py --data ROOT`
+(в workspace Lumivox добавьте `--with onnxruntime-gpu==1.25.1` перед `python`).
+Дождитесь всех пар и запустите сервер для напечатанного каталога в `ROOT/study`.
 
 ## Запись PCM в WAV
 

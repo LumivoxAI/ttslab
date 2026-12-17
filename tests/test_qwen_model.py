@@ -8,7 +8,7 @@ from concurrent.futures import CancelledError
 
 import pytest
 
-from lumivox_ttslab.qwen import QwenTTS
+from lumivox_ttslab.qwen import QwenTTS, QwenGeneration
 
 pytestmark = pytest.mark.model
 DATA = Path(os.environ.get("TTSLAB_DATA", Path(__file__).resolve().parents[2] / "data"))
@@ -71,9 +71,12 @@ def _exercise(tts: QwenTTS, audio: Path, text: Path) -> None:
         with pytest.raises(ValueError):
             next(tts.synthesize("а" * 601))
         phrase = "Добрый день, чем я могу помочь?"
-        torch.manual_seed(42)
+        before = torch.cuda.get_rng_state()
         stream = tts.synthesize(phrase)
         first = next(stream)
+        assert torch.equal(before, torch.cuda.get_rng_state())
+        torch.rand(8, device="cuda")
+        between = torch.cuda.get_rng_state()
         assert len(first) == 7680 * 2 and replay.call_count == 4
         reference = [first, *stream]
         assert len(reference) > 1 and replay.call_count > 4 and all(reference)
@@ -83,7 +86,8 @@ def _exercise(tts: QwenTTS, audio: Path, text: Path) -> None:
         assert seen == [
             "<|im_start|>assistant\nза́мок, замо́к, за́мок, А́ня, му́ка, Ё́ж! 2+2, C++<|im_end|>\n<|im_start|>assistant\n"
         ]
-        torch.manual_seed(42)
+        assert torch.equal(between, torch.cuda.get_rng_state())
+        assert list(tts.synthesize(phrase, generation=QwenGeneration(seed=0))) != reference
         assert list(tts.synthesize(phrase)) == reference
         prepare.assert_not_called()
         changed = bytearray(audio.read_bytes())

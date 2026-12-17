@@ -7,6 +7,7 @@ from lumivox_ttslab.silero import _phrases
     ("text", "expected"),
     [
         ("Hello, мир!", [("en", "Hello,"), ("ru", "мир!")]),
+        ("Hello, +Аня!", [("en", "Hello,"), ("ru", "+Аня!")]),
         ("Привет, hello! Bye.", [("ru", "Привет,"), ("en", "hello! Bye.")]),
         ("ёлка ЁЖ", [("ru", "ёлка ЁЖ")]),
         ("123", [("ru", "один два три")]),
