@@ -15,12 +15,20 @@ def test_help_without_site_packages() -> None:
 
 
 def test_f5_settings_defaults_and_limits(tmp_path: Path) -> None:
-    config = f5_settings(tmp_path, "voice", "cuda:0", 42, 1.0, 32, 600)
-    assert config.checkpoint == tmp_path / "model/f5/rl_v2/espeech_tts_podcaster.pt"
+    config = f5_settings(tmp_path, "voice", "cuda:0", 42, 1.0, 16, 600)
+    assert config.checkpoint == tmp_path / "model/f5/sft_256k/espeech_tts_256k.pt"
+    assert config.vocab == tmp_path / "model/f5/sft_256k/vocab.txt"
+    assert config.model == "SFT-256K"
+    rl = f5_settings(tmp_path, "voice", "cuda:0", 42, 1.0, 16, 600, model="RL-V2")
+    assert (rl.checkpoint, rl.vocab, rl.model) == (
+        tmp_path / "model/f5/rl_v2/espeech_tts_podcaster.pt",
+        tmp_path / "model/f5/rl_v2/vocab.txt",
+        "RL-V2",
+    )
     assert config.normalize_text and config.accent_text
     for values in (
-        (-1, 1.0, 32, 600),
-        (2_147_483_648, 1.0, 32, 600),
+        (-1, 1.0, 16, 600),
+        (2_147_483_648, 1.0, 16, 600),
         (42, 0.2, 32, 600),
         (42, 1.0, 3, 600),
         (42, 1.0, 65, 600),

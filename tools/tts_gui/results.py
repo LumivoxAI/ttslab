@@ -20,6 +20,12 @@ from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 
 _VERSION = version("lumivox-ttslab")
 
+DEFAULT_F5_MODEL = "SFT-256K"
+F5_MODELS = {
+    DEFAULT_F5_MODEL: "model/f5/sft_256k/espeech_tts_256k.pt",
+    "RL-V2": "model/f5/rl_v2/espeech_tts_podcaster.pt",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class Settings:
@@ -91,6 +97,7 @@ class F5Settings:
     max_chars: int = 600
     normalize_text: bool = True
     accent_text: bool = True
+    model: str = DEFAULT_F5_MODEL
     backend = "F5"
 
     def __post_init__(self) -> None:
@@ -98,6 +105,8 @@ class F5Settings:
             raise TypeError("F5 paths must be Path instances")
         if not re.fullmatch(r"cuda(?::[0-9]+)?", self.device):
             raise ValueError("Устройство F5: cuda или cuda:N")
+        if self.model not in F5_MODELS:
+            raise ValueError("Выберите модель F5")
         if (
             not isinstance(self.warmup, bool)
             or not isinstance(self.normalize_text, bool)
@@ -201,6 +210,7 @@ def metadata(result: Result) -> bytes:
         )
     elif isinstance(config, F5Settings):
         document["model"] = {
+            "name": config.model,
             "checkpoint": str(config.checkpoint),
             "vocab": str(config.vocab),
             "vocos": str(config.vocos),

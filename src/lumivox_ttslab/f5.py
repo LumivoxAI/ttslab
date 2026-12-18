@@ -1,4 +1,4 @@
-"""Local ESpeech RL-V2 synthesis. Each call returns one complete mono S16LE phrase."""
+"""Local ESpeech SFT-256K and RL-V2 synthesis. One complete mono S16LE phrase per call."""
 
 import re
 import hashlib
@@ -15,11 +15,11 @@ from lumivox_core.logger import Logger
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class F5Generation:
-    """Noise seed, relative speaking speed and Euler step count for one phrase."""
+    """Per-phrase sampling shared by SFT-256K and RL-V2."""
 
     seed: int = 42
     speed: float = 1.0
-    steps: int = 32
+    steps: int = 16
 
     def __post_init__(self) -> None:
         if type(self.seed) is not int or not 0 <= self.seed < 2**31:
@@ -31,7 +31,7 @@ class F5Generation:
 
 
 class F5TTS:
-    """Serialized, single-phrase Russian synthesis on CUDA, with caller-prepared text."""
+    """One trusted local SFT-256K or RL-V2 checkpoint on CUDA, with caller-prepared text."""
 
     sample_rate: Final = 24_000
 
@@ -59,7 +59,7 @@ class F5TTS:
                 (config, "da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc"),
             ):
                 if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
-                    raise ValueError(f"Unexpected RL-V2 artifact: {path.name}")
+                    raise ValueError(f"Unexpected ESpeech artifact: {path.name}")
             from ._f5 import Engine
 
             self._lock = Lock()

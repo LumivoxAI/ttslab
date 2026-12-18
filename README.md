@@ -49,11 +49,13 @@ with per-request overrides; this is replay-oriented, not a speaker-identity
 guarantee across texts. See the [API guide](doc/en/index.md#reproducible-qwen-generation).
 
 The independent `[f5]` extra adds [F5-TTS](doc/en/index.md#synthesize-russian-speech-with-f5-tts)
-on CUDA using the ESpeech RL-V2 checkpoint. Pass a complete phrase and local
-reference audio/transcript to `F5TTS`; synthesis returns complete 24 kHz mono
-S16LE bytes (not streaming). Model files are supplied explicitly and never
-fetched implicitly. `F5Generation` exposes seed, speed and Euler steps for
-replayable settings. The GUI runs Russian normalization then RUAccent Small on
-both target and reference by default; each stage can be independently disabled.
+on CUDA with selectable ESpeech SFT-256K and RL-V2 checkpoints. In the GUI,
+«Модель F5» offers «SFT-256K» (default) and «RL-V2». Pass a complete
+phrase and local reference audio/transcript to `F5TTS`; synthesis returns complete
+24 kHz mono S16LE bytes (not streaming). Model files are supplied explicitly and
+never fetched implicitly. Both the API and GUI default to 16 steps, seed 42
+and speed 1.0 for either checkpoint.
+The GUI runs Russian normalization then RUAccent Small on both target and
+reference by default; each stage can be independently disabled.
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

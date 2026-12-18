@@ -52,17 +52,16 @@ Follow [setup](index.md#prepare-russian-pronunciation) using
 Silero artifact above. Run `uv run --extra accent --extra silero --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_accent.py`.
 Omit `--with onnxruntime-gpu==1.25.1` outside the Lumivox workspace; the accentor uses CPU either way.
 
-## F5 CUDA test
+## F5 CUDA model tests
 
-Install the optional synthesis and preprocessing dependencies with
-`uv sync --extra f5 --extra accent --extra normalize`. Use the
-[F5 setup](index.md#synthesize-russian-speech-with-f5-tts). Under
-`TTSLAB_DATA` (default: `../data` relative to the checkout), verify the four
-files listed there by their upstream SHA-256 values, especially the checkpoint
-whose local filename differs from upstream. Supply an authorized local
-`reference/<id>/data.wav` and `data.lab`; use audio no longer than 12 seconds.
-Use `yuliya_gorokhova_v2_short` as the test ID and the RUAccent Small assets above.
-Omit `--with onnxruntime-gpu==1.25.1` outside the Lumivox workspace:
+Install optional dependencies with `uv sync --extra f5 --extra accent --extra normalize`.
+Use the [F5 artifact setup](index.md#synthesize-russian-speech-with-f5-tts).
+Under `TTSLAB_DATA` (default `../data` relative to the checkout), place both
+checkpoints at the documented paths, the shared vocabulary in each model folder,
+Vocos, authorized local `reference/yuliya_gorokhova_v2_short/data.wav` and
+`data.lab` (audio ≤12 s), and the RUAccent Small assets above. One invocation
+runs the parametrized test for SFT-256K and RL-V2 at the shared 16-step default.
+Omit the ONNX `--with` outside the Lumivox workspace:
 
 ```sh
 uv run --extra f5 --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_f5_model.py
@@ -124,13 +123,13 @@ texts. Talker settings do not make predictor output deterministic. Avoid unrelat
 concurrent sampling on the same GPU. Both stream to the worker;
 playback waits for completion. New Qwen settings replace the previous Qwen instance.
 
-Select the «F5» backend to use ESpeech RL-V2. «Референс F5» selects the local
-reference. «Seed F5» defaults to 42 (0–2147483647), «Скорость F5» to 1.0
-(0.3–2), «Шаги F5» to 32 (4–64), and «Лимит знаков F5» to 600 (1–600).
+Select «Модель F5» and choose «SFT-256K» (default) or «RL-V2». «Референс F5» selects the local
+reference. For both models «Seed F5» defaults to 42 (0–2147483647), «Скорость F5» to 1.0
+(0.3–2), «Шаги F5» to 16 (4–64), and «Лимит знаков F5» to 600 (1–600).
 «Устройство F5» selects CUDA (the first available GPU by default); without
 CUDA the selector is unavailable and the
-controller reports CUDA unavailable. Its checkpoint, vocabulary and Vocos
-directory are under `model/f5/rl_v2/` and `model/vocos/vocos-mel-24khz/`; see the
+controller reports CUDA unavailable. Its checkpoint and shared vocabulary are under `model/f5/sft_256k/` or
+`model/f5/rl_v2/`, with Vocos under `model/vocos/vocos-mel-24khz/`; see the
 [artifact layout and hashes](index.md#synthesize-russian-speech-with-f5-tts).
 Replay retains the exact F5 settings and device. Select a local
 `reference/<id>/data.wav` and matching `data.lab`; references may be up to 12 s.
@@ -142,8 +141,8 @@ the target and reference by default. Disable either stage independently in the
 preprocessing controls; manual `+` stress is preserved. Missing extras or local
 RUAccent artifacts surface an error rather than silently skipping a selected
 stage. Original generated audio remains available for playback comparison and
-WAV export; TOML captures text, local paths and the F5 settings, never reference
-contents.
+WAV export; TOML captures text, local paths, the selected F5 model identity and settings,
+never reference contents. Switching F5 models preserves the selected step count.
 
 Load explicitly or generate twice to check reuse. Setup includes optional warmup.
 First PCM measures time to nonempty host bytes; synthesis ends at stream exhaustion.

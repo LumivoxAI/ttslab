@@ -59,29 +59,32 @@ assert result.input_lufs == level and result.gain_db < 0 and len(result.pcm) == 
 как в GUI, используйте `uv add '/path/to/ttslab[f5,normalize,accent]'`. F5-TTS требует GPU NVIDIA с
 PyTorch для CUDA и совместимым драйвером. Дополнение `[f5]` закрепляет Torch и
 torchaudio 2.10.0, Vocos 0.1.0 и устанавливает soundfile с NumPy. Явно укажите
-локальные checkpoint, словарь и каталог Vocos; адаптер не скачивает веса. Используйте ESpeech RL-V2
-и соответствующий словарь из
-[ESpeech-TTS-1_RL-V2](https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2), а также
+локальные checkpoint, словарь и каталог Vocos; адаптер не скачивает веса. Выберите ESpeech SFT-256K или RL-V2. Их словарь общий; также нужен
 [charactr/vocos-mel-24khz](https://huggingface.co/charactr/vocos-mel-24khz).
-Ожидаемая структура относительно корня данных:
+Структура относительно корня данных:
 
 ```text
+model/f5/sft_256k/espeech_tts_256k.pt
+model/f5/sft_256k/vocab.txt -> ../rl_v2/vocab.txt
 model/f5/rl_v2/espeech_tts_podcaster.pt
 model/f5/rl_v2/vocab.txt
 model/vocos/vocos-mel-24khz/config.yaml
 model/vocos/vocos-mel-24khz/pytorch_model.bin
 ```
-
-Имя локального checkpoint отличается от upstream: проверьте содержимое по
-ESpeech `espeech_tts_rlv2.pt` (SHA-256
-`2422df03cd4e939411edae06ab063b89340f70a6dee8cdeab812c4add1bdaa6c`). Для
-`vocab.txt` SHA-256 upstream —
-`2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c`; SHA-256
-`config.yaml` и `pytorch_model.bin` Vocos —
+SFT-256K — [ESpeech-TTS-1_SFT-256K](https://huggingface.co/ESpeech/ESpeech-TTS-1_SFT-256K/tree/2bd8087e9b7e3a89e7b546e2fb1893f2f0ba137c)
+(Apache-2.0), SHA-256 checkpoint
+`8a615f95dfc731f31c5d1431b1918c6dee98568cf3bd66cf5fe567ada9b440f3`.
+Словарь upstream побайтно совпадает с RL-V2 (`2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c`);
+используйте общий файл или его идентичную проверенную копию. RL-V2 —
+[ESpeech-TTS-1_RL-V2](https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2/tree/f582b6e5897fe8a5835059405a8439d13bdf7684)
+(Apache-2.0); локальное `espeech_tts_podcaster.pt` соответствует upstream
+`espeech_tts_rlv2.pt`, SHA-256
+`2422df03cd4e939411edae06ab063b89340f70a6dee8cdeab812c4add1bdaa6c`.
+SHA-256 `config.yaml` и `pytorch_model.bin` Vocos —
 `da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc` и
 `97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a`.
-Веса и референсы не включены. Перед использованием проверьте условия upstream
-для checkpoint и вокодера.
+Артефакты и референсы не включены; проверьте условия upstream модели и вокодера.
+
 
 Используйте локальный моно WAV одного диктора с дословной UTF-8 расшифровкой в
 `reference/<id>/data.wav` и `reference/<id>/data.lab`. Храните разрешённые
@@ -102,25 +105,28 @@ normalizer = RussianNormalizer()
 accent = RussianAccent(root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a")
 def prepare(text: str) -> str:
     return accent.prepare(normalizer.prepare(text)).marked
-with F5TTS(root / "model/f5/rl_v2/espeech_tts_podcaster.pt",
-           root / "model/f5/rl_v2/vocab.txt",
+with F5TTS(root / "model/f5/sft_256k/espeech_tts_256k.pt",
+           root / "model/f5/sft_256k/vocab.txt",
            root / "model/vocos/vocos-mel-24khz",
            device="cuda") as tts:
     pcm = tts.synthesize(
         prepare("Скажи з+амок."),
         reference_audio=root / "reference/my-voice/data.wav",
         reference_text=prepare((root / "reference/my-voice/data.lab").read_text(encoding="utf-8")),
-        generation=F5Generation(seed=42, speed=1.0, steps=32),
+        generation=F5Generation(seed=42, speed=1.0, steps=16),
     )
     assert tts.sample_rate == 24000 and pcm and len(pcm) % 2 == 0
 ```
 
+Для RL-V2 укажите в том же конструкторе `model/f5/rl_v2/espeech_tts_podcaster.pt`
+и `model/f5/rl_v2/vocab.txt`.
+
 `F5TTS(checkpoint, vocab, vocos, *, device="cuda", logger=None)` принимает
 явные пути `str` или `Path` к checkpoint и словарю, а также каталог Vocos с
 `config.yaml` и `pytorch_model.bin`. `device` принимает `cuda` или `cuda:N`;
-перехода на CPU нет. Неизменяемый `F5Generation` по умолчанию имеет `seed=42`,
-`speed=1.0`, `steps=32`; диапазоны — seed 0–2147483647, speed 0.3–2 и steps
-4–64. `synthesize` принимает `cancel` типа `threading.Event`; отмена между
+перехода на CPU нет. `F5Generation` неизменяем. Для обеих моделей в API и GUI
+по умолчанию `seed=42`, `speed=1.0`, `steps=16`. Диапазоны — seed 0–2147483647,
+speed 0.3–2 и steps 4–64. `synthesize` принимает `cancel` типа `threading.Event`; отмена между
 шагами Euler вызывает `concurrent.futures.CancelledError`. Для освобождения
 ресурсов используйте `close()` или контекстный менеджер. Сохраняйте ручные знаки ударения `+`. При включении необязательной подготовки
 для целевого текста и расшифровки референса отдельно вызовите

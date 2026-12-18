@@ -77,7 +77,7 @@ def _modulate(x: Tensor, scale: Tensor, shift: Tensor) -> Tensor:
 
 
 class Engine:
-    """Fixed RL-V2 geometry. Use EMA tensors directly, without allocating training modules."""
+    """Shared SFT-256K and RL-V2 geometry. Load EMA tensors without training modules."""
 
     def __init__(self, checkpoint: Path, vocab: Path, config: Path, decoder: Path, device: str) -> None:
         self.device = torch.device(device if device != "cuda" else f"cuda:{torch.cuda.current_device()}")

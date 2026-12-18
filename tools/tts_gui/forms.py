@@ -2,12 +2,10 @@ import math
 import tomllib
 from pathlib import Path
 
-from .results import Settings, F5Settings, QwenSettings
+from .results import F5_MODELS, DEFAULT_F5_MODEL, Settings, F5Settings, QwenSettings
 
 DEFAULT_REFERENCE = "yuliya_gorokhova_v2_short"
 QWEN_MODEL = "model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stress-cf/c16b3af3db3095120efc1ebb73f6522442bcb3b1"
-F5_MODEL = "model/f5/rl_v2/espeech_tts_podcaster.pt"
-F5_VOCAB = "model/f5/rl_v2/vocab.txt"
 F5_VOCOS = "model/vocos/vocos-mel-24khz"
 
 
@@ -50,9 +48,12 @@ def f5_settings(
     *,
     normalize_text: bool = True,
     accent_text: bool = True,
+    model: str = DEFAULT_F5_MODEL,
 ) -> F5Settings:
     if not reference or Path(reference).name != reference or reference == "..":
         raise ValueError("Выберите каталог референса в reference/")
+    if model not in F5_MODELS:
+        raise ValueError("Выберите модель F5")
     if seed is None or speed is None or steps is None or limit is None:
         raise ValueError("Заполните числовые параметры F5")
     if not all(math.isfinite(value) for value in (seed, speed, steps, limit)):
@@ -65,9 +66,10 @@ def f5_settings(
         raise ValueError("Шаги F5 — целое число от 4 до 64")
     if int(limit) != limit or not 1 <= limit <= 600:
         raise ValueError("Лимит F5 — целое число от 1 до 600")
+    checkpoint = root / F5_MODELS[model]
     return F5Settings(
-        root / F5_MODEL,
-        root / F5_VOCAB,
+        checkpoint,
+        checkpoint.with_name("vocab.txt"),
         root / F5_VOCOS,
         root / "reference" / reference,
         device,
@@ -75,6 +77,7 @@ def f5_settings(
         int(limit),
         normalize_text,
         accent_text,
+        model,
     )
 
 

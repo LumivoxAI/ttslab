@@ -177,6 +177,15 @@ def test_f5_generation_preserves_prepared_string_and_replay_settings(
     ctl.shutdown()
 
 
+@pytest.mark.parametrize("model", ["SFT-256K", "RL-V2"])
+def test_f5_claim_uses_shared_default(model: str) -> None:
+    ctl = controller.Controller(Mock(spec=Logger))
+    config = F5Settings(Path("f5.pt"), Path("vocab.txt"), Path("vocos"), Path("reference/voice"), model=model)
+    attempt = ctl.claim("gui", "generate", config, "текст")
+    assert attempt.generation == F5Generation(steps=16)
+    ctl.cancel(attempt)
+
+
 def test_qwen_and_f5_are_mutually_evicted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     FakeF5.instances = []
     monkeypatch.setattr(controller, "F5TTS", FakeF5)

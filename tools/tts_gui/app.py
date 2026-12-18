@@ -14,8 +14,26 @@ from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 
-from .forms import QWEN_MODEL, DEFAULT_REFERENCE, settings, f5_settings, load_phrases, qwen_settings
-from .results import Config, Result, Settings, F5Settings, QwenSettings, wav, match, metadata
+from .forms import (
+    QWEN_MODEL,
+    DEFAULT_REFERENCE,
+    settings,
+    f5_settings,
+    load_phrases,
+    qwen_settings,
+)
+from .results import (
+    F5_MODELS,
+    DEFAULT_F5_MODEL,
+    Config,
+    Result,
+    Settings,
+    F5Settings,
+    QwenSettings,
+    wav,
+    match,
+    metadata,
+)
 from .controller import Attempt, Controller
 
 
@@ -95,6 +113,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         normalize_text.set_value(config.normalize_text)
         accent_text.set_value(config.accent_text if isinstance(config, (Settings, F5Settings)) else False)
         if isinstance(config, F5Settings):
+            f5_model.set_value(config.model)
             f5_reference.set_value(config.reference.name)
             f5_device.set_value(config.device)
             f5_limit.set_value(config.max_chars)
@@ -157,6 +176,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                 f5_limit.value,
                 normalize_text=normalize_text.value,
                 accent_text=accent_text.value,
+                model=f5_model.value,
             )
         return settings(
             data,
@@ -324,6 +344,8 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
     refs.update(p.name for p in (data / "reference").glob("*") if p.is_dir() and not p.name.startswith("_"))
     with ui.card().classes("w-full").bind_visibility_from(backend, "value", value="F5"):
         with ui.row().classes("w-full"):
+            f5_default = F5Generation()
+            f5_model = ui.select(list(F5_MODELS), label="Модель F5", value=DEFAULT_F5_MODEL).classes("grow basis-48")
             f5_reference = ui.select(sorted(refs), label="Референс F5", value=DEFAULT_REFERENCE).classes(
                 "grow basis-64"
             )
@@ -333,9 +355,9 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             ).classes("grow basis-48")
             if not gpu_devices:
                 f5_device.disable()
-            f5_seed = ui.number("Seed F5", value=42, min=0, max=2_147_483_647).classes("w-36")
-            f5_speed = ui.number("Скорость F5", value=1.0, min=0.3, max=2, step=0.1).classes("w-32")
-            f5_steps = ui.number("Шаги F5", value=32, min=4, max=64, step=1).classes("w-32")
+            f5_seed = ui.number("Seed F5", value=f5_default.seed, min=0, max=2_147_483_647).classes("w-36")
+            f5_speed = ui.number("Скорость F5", value=f5_default.speed, min=0.3, max=2, step=0.1).classes("w-32")
+            f5_steps = ui.number("Шаги F5", value=f5_default.steps, min=4, max=64, step=1).classes("w-32")
         with ui.row():
             f5_limit = ui.number("Лимит знаков F5", value=600, min=1, max=600)
         ui.label("Референс: reference/<имя>/data.wav (моно, до 12 с) и data.lab (UTF-8). F5 · 24 кГц · CUDA.")
@@ -379,6 +401,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             normalize_text,
             accent_text,
             reference,
+            f5_model,
             f5_reference,
             f5_device,
             f5_seed,
@@ -445,7 +468,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                         f"top-p {g.top_p:g} · sample {g.do_sample} · повтор {g.repetition_penalty:g}"
                     )
             elif isinstance(config, F5Settings):
-                voice = config.reference.name
+                voice = f"{config.model} · {config.reference.name}"
                 if isinstance(clip.generation, F5Generation):
                     profile_f5 = clip.generation
                     voice += f" · seed {profile_f5.seed} · speed {profile_f5.speed:g} · steps {profile_f5.steps}"

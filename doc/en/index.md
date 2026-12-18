@@ -59,28 +59,31 @@ CUDA-capable PyTorch runtime and a compatible driver. The `[f5]` extra pins
 Torch and torchaudio 2.10.0 and Vocos 0.1.0; it also installs soundfile and
 NumPy. Supply local checkpoint and vocabulary files and a Vocos directory; the adapter
 never downloads model files.
-Use the ESpeech RL-V2 checkpoint and matching vocabulary from
-[ESpeech-TTS-1_RL-V2](https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2), plus
+Choose either ESpeech SFT-256K or RL-V2 and use their shared vocabulary, plus
 [charactr/vocos-mel-24khz](https://huggingface.co/charactr/vocos-mel-24khz).
-The expected data-root layout is:
+The data-root layout is:
 
 ```text
+model/f5/sft_256k/espeech_tts_256k.pt
+model/f5/sft_256k/vocab.txt -> ../rl_v2/vocab.txt
 model/f5/rl_v2/espeech_tts_podcaster.pt
 model/f5/rl_v2/vocab.txt
 model/vocos/vocos-mel-24khz/config.yaml
 model/vocos/vocos-mel-24khz/pytorch_model.bin
 ```
-
-The local checkpoint name is not its upstream name: verify the contents against
-ESpeech `espeech_tts_rlv2.pt` (SHA-256
-`2422df03cd4e939411edae06ab063b89340f70a6dee8cdeab812c4add1bdaa6c`). Verify
-`vocab.txt` against upstream SHA-256
-`2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c`; Vocos
-`config.yaml` and `pytorch_model.bin` have SHA-256 values
+SFT-256K is [ESpeech-TTS-1_SFT-256K](https://huggingface.co/ESpeech/ESpeech-TTS-1_SFT-256K/tree/2bd8087e9b7e3a89e7b546e2fb1893f2f0ba137c)
+(Apache-2.0), checkpoint SHA-256
+`8a615f95dfc731f31c5d1431b1918c6dee98568cf3bd66cf5fe567ada9b440f3`.
+Its upstream vocabulary is byte-identical to RL-V2 (`2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c`);
+use this shared vocabulary or an identical verified copy. RL-V2 is from
+[ESpeech-TTS-1_RL-V2](https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2/tree/f582b6e5897fe8a5835059405a8439d13bdf7684)
+(Apache-2.0); local `espeech_tts_podcaster.pt` is upstream `espeech_tts_rlv2.pt`
+with SHA-256 `2422df03cd4e939411edae06ab063b89340f70a6dee8cdeab812c4add1bdaa6c`.
+Vocos `config.yaml` and `pytorch_model.bin` hashes are
 `da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc` and
 `97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a`.
-Artifacts and references are not bundled. Review the upstream checkpoint and
-vocoder terms before use.
+Artifacts and references are not bundled; review upstream model and vocoder terms.
+
 
 Use a local single-speaker mono WAV and its verbatim UTF-8 transcript at
 `reference/<id>/data.wav` and `reference/<id>/data.lab`. Keep reference material
@@ -99,24 +102,27 @@ normalizer = RussianNormalizer()
 accent = RussianAccent(root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a")
 def prepare(text: str) -> str:
     return accent.prepare(normalizer.prepare(text)).marked
-with F5TTS(root / "model/f5/rl_v2/espeech_tts_podcaster.pt",
-           root / "model/f5/rl_v2/vocab.txt",
+with F5TTS(root / "model/f5/sft_256k/espeech_tts_256k.pt",
+           root / "model/f5/sft_256k/vocab.txt",
            root / "model/vocos/vocos-mel-24khz",
            device="cuda") as tts:
     pcm = tts.synthesize(
         prepare("Скажи з+амок."),
         reference_audio=root / "reference/my-voice/data.wav",
         reference_text=prepare((root / "reference/my-voice/data.lab").read_text(encoding="utf-8")),
-        generation=F5Generation(seed=42, speed=1.0, steps=32),
+        generation=F5Generation(seed=42, speed=1.0, steps=16),
     )
     assert tts.sample_rate == 24000 and pcm and len(pcm) % 2 == 0
 ```
 
+For RL-V2 instead, use `model/f5/rl_v2/espeech_tts_podcaster.pt` and
+`model/f5/rl_v2/vocab.txt` in the same constructor.
+
 `F5TTS(checkpoint, vocab, vocos, *, device="cuda", logger=None)` takes explicit
 `str` or `Path` files for checkpoint and vocabulary, and a Vocos directory
-containing `config.yaml` and `pytorch_model.bin`. `device` accepts `cuda` or
-`cuda:N`; there is no CPU fallback. `F5Generation` is immutable with defaults
-`seed=42`, `speed=1.0`, `steps=32`; supported ranges are seed 0–2147483647,
+containing `config.yaml` and `pytorch_model.bin`. Use `cuda` or `cuda:N`; there is no CPU fallback.
+`F5Generation` is immutable. Both models default to `seed=42`, `speed=1.0`,
+`steps=16` in the API and GUI. Supported ranges are seed 0–2147483647,
 speed 0.3–2 and steps 4–64. `synthesize` accepts `cancel` as a
 `threading.Event`; cancellation raises `concurrent.futures.CancelledError`
 between Euler steps. Use `close()` or a context manager to release resources.

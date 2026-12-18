@@ -19,23 +19,29 @@ CUDA-capable PyTorch runtime and a compatible driver. The `[f5]` extra pins
 Torch and torchaudio 2.10.0 and Vocos 0.1.0; it also installs soundfile and
 NumPy. Supply local checkpoint and vocabulary files and a Vocos directory; the adapter
 never downloads model files.
-Use ESpeech RL-V2 from
-[ESpeech-TTS-1_RL-V2](https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2), its
-matching vocabulary and [charactr/vocos-mel-24khz](https://huggingface.co/charactr/vocos-mel-24khz).
-Under the data root, place:
+Choose SFT-256K from
+[ESpeech-TTS-1_SFT-256K](https://huggingface.co/ESpeech/ESpeech-TTS-1_SFT-256K/tree/2bd8087e9b7e3a89e7b546e2fb1893f2f0ba137c)
+(Apache-2.0) or RL-V2 from
+[ESpeech-TTS-1_RL-V2](https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2/tree/f582b6e5897fe8a5835059405a8439d13bdf7684)
+(Apache-2.0). Their vocabularies are byte-identical. Under the data root place:
 
 ```text
+model/f5/sft_256k/espeech_tts_256k.pt
+model/f5/sft_256k/vocab.txt
 model/f5/rl_v2/espeech_tts_podcaster.pt
 model/f5/rl_v2/vocab.txt
 model/vocos/vocos-mel-24khz/config.yaml
 model/vocos/vocos-mel-24khz/pytorch_model.bin
 ```
 
-The local checkpoint filename differs from upstream `espeech_tts_rlv2.pt`.
-Verify checkpoint SHA-256 `2422df03cd4e939411edae06ab063b89340f70a6dee8cdeab812c4add1bdaa6c`,
-vocabulary SHA-256 `2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c`,
-Vocos config SHA-256 `da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc`
-and Vocos weights SHA-256
+SFT-256K upstream revision is `2bd8087e9b7e3a89e7b546e2fb1893f2f0ba137c`;
+checkpoint SHA-256 is `8a615f95dfc731f31c5d1431b1918c6dee98568cf3bd66cf5fe567ada9b440f3`.
+The RL-V2 local filename differs from upstream `espeech_tts_rlv2.pt`; its SHA-256
+is `2422df03cd4e939411edae06ab063b89340f70a6dee8cdeab812c4add1bdaa6c`.
+Both vocabularies have SHA-256
+`2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c`.
+Vocos config SHA-256 is `da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc`
+and weights SHA-256 is
 `97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a`.
 Review upstream model and vocoder terms. No weights or reference data are bundled.
 
@@ -59,23 +65,27 @@ normalizer = RussianNormalizer()
 accent = RussianAccent(root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a")
 def prepare(text: str) -> str:
     return accent.prepare(normalizer.prepare(text)).marked
-with F5TTS(root / "model/f5/rl_v2/espeech_tts_podcaster.pt",
-           root / "model/f5/rl_v2/vocab.txt",
+with F5TTS(root / "model/f5/sft_256k/espeech_tts_256k.pt",
+           root / "model/f5/sft_256k/vocab.txt",
            root / "model/vocos/vocos-mel-24khz", device="cuda") as tts:
     pcm = tts.synthesize(
         prepare("Скажи з+амок."),
         reference_audio=root / "reference/my-voice/data.wav",
         reference_text=prepare((root / "reference/my-voice/data.lab").read_text(encoding="utf-8")),
-        generation=F5Generation(seed=42, speed=1.0, steps=32),
+        generation=F5Generation(seed=42, speed=1.0, steps=16),
     )
     assert tts.sample_rate == 24000 and pcm and len(pcm) % 2 == 0
 ```
 
+For RL-V2, substitute `model/f5/rl_v2/espeech_tts_podcaster.pt` and
+`model/f5/rl_v2/vocab.txt`.
+
 `F5TTS(checkpoint, vocab, vocos, *, device="cuda", logger=None)` accepts
 checkpoint and vocabulary `str` or `Path` files and a Vocos directory containing
-`config.yaml` and `pytorch_model.bin`. `device` is `cuda` or `cuda:N`; no CPU
-fallback. `F5Generation` is immutable: defaults are seed 42, speed 1.0 and 32
-steps; ranges are seed 0–2147483647, speed 0.3–2 and steps 4–64. `synthesize`
+`config.yaml` and `pytorch_model.bin`. `device` is `cuda` or `cuda:N`; no CPU fallback. `F5Generation` is immutable:
+both models default to seed 42, speed 1.0 and 16 steps in the API and GUI;
+ranges are seed 0–2147483647, speed 0.3–2 and steps 4–64. Switching «Модель F5»
+between «SFT-256K» (default) and «RL-V2» preserves the selected step count. `synthesize`
 accepts `cancel: threading.Event | None`; cancellation raises
 `concurrent.futures.CancelledError` between Euler steps. Use `close()` or a
 context manager. For text processing, install `[normalize,accent]` and run
