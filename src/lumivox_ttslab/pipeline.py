@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from concurrent.futures import CancelledError
 
 from .f5 import F5Generation
-from ._speech import Renderer, BusyError, SynthesisError
+from ._speech import Renderer, BusyError, SynthesisError, VoiceConverter
 from ._segments import boundary, prepare_segment
 
 
@@ -147,6 +147,38 @@ class SpeechStream(Iterator[Audio]):
                 self._changed.notify_all()
 
 
+class _ConvertedRenderer:
+    def __init__(self, renderer: Renderer, converter: VoiceConverter) -> None:
+        self._renderer = renderer
+        self._converter = converter
+
+    @property
+    def sample_rate(self) -> int:
+        return 24000
+
+    def prepare(self, text: str) -> str:
+        return self._renderer.prepare(text)
+
+    def render(self, prepared: str, cancel: Event) -> bytes:
+        pcm = self._renderer.render(prepared, cancel)
+        if cancel.is_set():
+            raise CancelledError
+        converted = self._converter.convert(
+            pcm,
+            sample_rate=self._renderer.sample_rate,
+            output_sample_rate=24000,
+            cancelled=cancel.is_set,
+        )
+        if cancel.is_set():
+            raise CancelledError
+        if converted.sample_rate != 24000:
+            raise SynthesisError("Voice converter must return 24000 Hz audio")
+        return converted.pcm
+
+    def close(self) -> None:
+        self._renderer.close()
+
+
 class SpeechPipeline:
     """Use f5() or silero() and close the pipeline after the last attempt."""
 
@@ -211,12 +243,15 @@ class SpeechPipeline:
         en_voice: str = "en_0",
         max_pending_chars: int = 4096,
         max_pending_audio: int = 2,
+        voice_converter: VoiceConverter | None = None,
     ) -> Self:
         from ._silero_renderer import SileroRenderer
 
-        renderer = SileroRenderer(
+        renderer: Renderer = SileroRenderer(
             ru_path, english_path=english_path, device=device, ru_voice=ru_voice, en_voice=en_voice
         )
+        if voice_converter is not None:
+            renderer = _ConvertedRenderer(renderer, voice_converter)
         return cls(renderer, max_pending_chars=max_pending_chars, max_pending_audio=max_pending_audio)
 
     def stream(self, *, speculative: bool = False) -> SpeechStream:

@@ -1,0 +1,46 @@
+# Compare local runs in a browser
+
+From the TTSlab checkout (not an installed wheel), run
+`just gui --data /path/to/data` (just 1.54+) or
+`uv run --extra silero --extra qwen --extra f5 --extra rvc --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui --data /path/to/data` and open
+`http://127.0.0.1:8080` (`--port` overrides it). Omit the ONNX `--with` outside
+the Lumivox workspace. Keep the dev group for NiceGUI, tomli-w and loudness.
+NiceGUI needs writable `/dev/shm` for POSIX semaphores.
+In the Silero panel only, enable «Преобразовать готовую запись» and select «Голос RVC». Requires CUDA and the [RVC catalog](rvc.md) at startup. First PCM includes whole-clip conversion. WAV retains the native voice rate, TOML the voice ID.
+
+Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.
+«Нормализовать текст» is available for all engines, «Расставлять ударения и ё» for Silero and F5.
+Both stages default on for F5 and off otherwise. The page remembers each engine's switches
+separately. Loading F5 replaces Qwen and vice versa.
+Click «Обновить предпросмотр» to see «Исходный»,
+«Нормализованный» and «С ударениями» without loading TTS or creating audio/history.
+Only enabled stages run. Missing optional dependencies or accent artifacts show
+an error, never a fallback. Generation and replay use the same pipeline and
+snapshot effective input. Qwen receives normalized text but no external stress.
+Place the pinned weights in `model/silero/` under the data
+root or set server paths under «Технические настройки». Select CPU (default)
+or an available CUDA GPU there. Both voice selectors stay on the main panel.
+English is optional. Edit `tools/tts_gui/phrases.toml` and restart to add examples
+(`[[phrases]]` with unique `name` and nonblank `text`). Click «Создать» twice;
+verify reuse and pin A and B. Play with A/B keys outside inputs or «A → B».
+Use native controls if autoplay is blocked. Matching only attenuates measurable
+pinned clips for playback. Download WAV and TOML separately and check matching
+stems, original samples, text and settings. TOML contains local paths. This local
+single-user tool shares 12 runs across tabs in memory, evicting the oldest
+unpinned first.
+
+All three engines load on demand. CPU Silero needs neither CUDA nor Qwen/F5 files.
+Select F5, choose «Референс F5» and «Устройство F5», then adjust seed, speed
+and steps. «Повторить» reuses the saved profile; verify the settings in TOML.
+F5 cancellation is checked between Euler steps. Keep the same files for replay;
+small numerical differences are possible after switching engines.
+Use the hardware and snapshot specified in the Qwen guide. Select Qwen, enter the snapshot directory in
+«Технические настройки Qwen» and select `reference/<id>/data.wav` + `data.lab`
+(default `yuliya_gorokhova_v2_short`; reload the page for new directories).
+Use 2/4/8 codec frames (default 4); «Весь текст сразу» switches from stepwise
+(`None`) to full-text conditioning. Both stream blocks; playback waits for completion.
+Changing settings, cancelling or disconnecting discards pending output at a block
+boundary (whole call for Silero). Loading another Qwen configuration replaces the old one.
+Pin one clip per backend. Check TOML for the reference ID without audio or transcript,
+`first_pcm_s` to first nonempty host bytes, `synthesis_s` through exhaustion and
+`rtf` = synthesis / audio duration. Timings exclude setup and playback.

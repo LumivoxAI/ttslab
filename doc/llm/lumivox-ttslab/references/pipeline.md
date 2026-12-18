@@ -1,0 +1,76 @@
+# Stream speech from incremental text
+
+Install `uv add '/path/to/ttslab[f5,normalize,accent]'` for F5 or
+`uv add '/path/to/ttslab[silero,normalize]'` for Silero. This API is separate
+from the existing `F5TTS.synthesize` and `SileroTTS.synthesize` calls. Importing
+`lumivox_ttslab` does not import model runtimes. Pipeline construction loads and
+warms the chosen backend; there is no flush or separate warmup call.
+
+Pass an optional [RVC voice](rvc.md) as `voice_converter=` to `SpeechPipeline.silero()` only. The pipeline borrows it and converts each complete segment to 24 kHz before delivery. No fallback on conversion error.
+
+Run the F5 example from the data root with the prepared model and reference files.
+
+```python
+from pathlib import Path
+from lumivox_ttslab import SpeechPipeline
+from lumivox_ttslab.f5 import F5Generation
+
+with SpeechPipeline.f5(
+    Path("model/f5/sft_256k/espeech_tts_256k.pt"),
+    Path("model/f5/sft_256k/vocab.txt"),
+    Path("model/vocos/vocos-mel-24khz"),
+    reference_audio=Path("reference/my-voice/data.wav"),
+    reference_text=Path("reference/my-voice/data.lab").read_text(encoding="utf-8"),
+    accent_path=Path("model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a"),
+    device="cuda", generation=F5Generation(),
+) as pipe:
+    stream = pipe.stream()
+    stream.push_text("Добрый ")
+    stream.push_text("день!")
+    stream.end_input()
+    for audio in stream:
+        print(audio.start, audio.end, len(audio.pcm))
+```
+
+`SpeechPipeline.f5(checkpoint, vocab, vocos, *, reference_audio, reference_text,
+accent_path, device="cuda", generation=F5Generation(),
+max_pending_chars=4096, max_pending_audio=2)` and
+`SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
+ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
+max_pending_audio=2, voice_converter=None)` accept `str | Path`. `pipe.sample_rate` is read-only.
+`pipe.stream(speculative=False)` creates the one active stream. `push_text(str)`
+accepts arbitrary fragments; preparation waits for sufficient right context.
+`end_input()` marks EOF; empty or whitespace-only input is normal EOF.
+`commit()` releases speculative generation, and `cancel()` cancels the stream.
+Both are idempotent and safe from any thread; neither waits for a blocked writer
+or inference. Iterate the stream for `Audio` values with complete mono S16LE
+`pcm`, `sample_rate`, and half-open `start`/`end` offsets into the original
+Python string, including whitespace. These are segment offsets, not word times.
+
+There is one synthesis slot. A second stream raises `BusyError` until prior
+generation ends or is cancelled, regardless of unread PCM. The blocking
+single-writer input queue is bounded by `max_pending_chars` (minimum 64); output
+is bounded by `max_pending_audio` segments (minimum 1). There is one blocking
+reader. `wait_drained()` waits for physical worker completion, not PCM
+consumption. Iteration cancellation raises `concurrent.futures.CancelledError`.
+`pipe.close()` cancels the active stream and joins its worker. Use a context
+manager. `SynthesisError` is the runtime base error; `InputTooLong` and
+`UnsupportedText` identify preparation failures. Oversized segments are
+backtracked to a source boundary; unsupported text is never substituted or lost.
+
+For long streams run the writer and reader independently. Keep `commit()` and
+`cancel()` on a separate control path: either queue can stall the writer. Drain
+output concurrently with `wait_drained()` or cancel first. The host gates
+speculative playback and discards delivered audio on interruption.
+
+With `speculative=True`, at most one source segment is generated before
+`commit()`, including after EOF. `F5Generation` comes from `lumivox_ttslab.f5`.
+F5 is CUDA-only; its character vocabulary rejects prepared characters absent
+from that vocabulary (no unknown-token substitution). Digits rely on
+normalization to Russian words. Other scripts work only if every prepared
+character is supported. NormNorm then RUAccent prepare both target and reference.
+Silero uses NormNorm and native stress, routing ASCII Latin to English and Cyrillic to Russian; other
+scripts are rejected. English requires its optional model. Limits are 600
+prepared characters and 60 seconds of audio per segment across runs, including
+normalization expansion. Neither backend guarantees pronunciation or speaker
+identity; keep authorized references local and review critical speech.

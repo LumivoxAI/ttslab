@@ -1,9 +1,12 @@
 from threading import Event
+from collections.abc import Callable
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 
 import pytest
 
 from lumivox_ttslab import Audio, BusyError, InputTooLong, SpeechPipeline, SynthesisError, UnsupportedText
+from lumivox_ttslab.rvc import ConvertedAudio
+from lumivox_ttslab.pipeline import _ConvertedRenderer
 
 
 class Probe:
@@ -32,6 +35,26 @@ class Probe:
         if prepared == "Сбой":
             raise ValueError("backend")
         return prepared.encode("utf-16le")
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class Converter:
+    def __init__(self) -> None:
+        self.calls: list[tuple[bytes, int, int | None]] = []
+        self.closed = False
+
+    def convert(
+        self,
+        pcm: bytes,
+        *,
+        sample_rate: int,
+        output_sample_rate: int | None = None,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> ConvertedAudio:
+        self.calls.append((pcm, sample_rate, output_sample_rate))
+        return ConvertedAudio(b"converted:" + pcm, 24000)
 
     def close(self) -> None:
         self.closed = True
@@ -168,6 +191,66 @@ def test_prepared_limits_no_loss_and_reuse_after_errors() -> None:
             collect(pipe, "Сбой")
         assert isinstance(failure.value.__cause__, ValueError)
         assert collect(pipe, "Да")[0].end == 2
+
+
+def test_voice_conversion_runs_per_segment_and_preserves_source_spans() -> None:
+    probe, converter = Probe(), Converter()
+    with SpeechPipeline(_ConvertedRenderer(probe, converter), max_pending_audio=1) as pipe:
+        clips = collect(pipe, "Раз. Два.")
+        assert [(clip.start, clip.end) for clip in clips] == [(0, 4), (4, 9)]
+        assert [clip.sample_rate for clip in clips] == [24000, 24000]
+        assert [clip.pcm for clip in clips] == [
+            b"converted:" + "Раз.".encode("utf-16le"),
+            b"converted:" + "Два.".encode("utf-16le"),
+        ]
+        assert [call[1:] for call in converter.calls] == [(24000, 24000), (24000, 24000)]
+    assert probe.closed
+    assert not converter.closed
+
+
+def test_cancelled_conversion_is_discarded() -> None:
+    entered, release = Event(), Event()
+
+    class Slow(Converter):
+        def convert(
+            self,
+            pcm: bytes,
+            *,
+            sample_rate: int,
+            output_sample_rate: int | None = None,
+            cancelled: Callable[[], bool] | None = None,
+        ) -> ConvertedAudio:
+            entered.set()
+            assert release.wait(2)
+            assert cancelled is not None and cancelled()
+            return super().convert(
+                pcm, sample_rate=sample_rate, output_sample_rate=output_sample_rate, cancelled=cancelled
+            )
+
+    probe, converter = Probe(), Slow()
+    with ThreadPoolExecutor(1) as pool, SpeechPipeline(_ConvertedRenderer(probe, converter)) as pipe:
+        stream = pipe.stream()
+        stream.push_text("Раз.")
+        stream.end_input()
+        result = pool.submit(next, stream)
+        assert entered.wait(2)
+        stream.cancel()
+        release.set()
+        with pytest.raises(CancelledError):
+            result.result(timeout=2)
+        stream.wait_drained()
+        assert not stream._audio
+
+
+def test_voice_converter_failure_is_not_fallen_back() -> None:
+    class Broken(Converter):
+        def convert(self, pcm: bytes, **kwargs: object) -> ConvertedAudio:
+            raise ValueError("conversion failed")
+
+    with SpeechPipeline(_ConvertedRenderer(Probe(), Broken())) as pipe:
+        with pytest.raises(SynthesisError) as failure:
+            collect(pipe, "Раз.")
+        assert isinstance(failure.value.__cause__, ValueError)
 
 
 def test_no_punctuation_and_bounded_indivisible_input() -> None:

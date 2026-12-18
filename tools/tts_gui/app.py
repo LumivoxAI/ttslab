@@ -11,6 +11,7 @@ from nicegui import ui, app, run
 from lumivox_core.logger import LoggingConfig, get_logger, shutdown_logging, configure_logging
 
 from lumivox_ttslab.f5 import F5Generation
+from lumivox_ttslab.rvc import VoiceInfo, list_voices
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 
@@ -66,7 +67,13 @@ def routes(controller: Controller) -> None:
         return Response(wav(clip, pcm), media_type="audio/wav", headers=headers)
 
 
-def build_ui(controller: Controller, data: Path, phrases: dict[str, str], devices: dict[str, str]) -> None:
+def build_ui(
+    controller: Controller,
+    data: Path,
+    phrases: dict[str, str],
+    devices: dict[str, str],
+    rvc_voices: tuple[VoiceInfo, ...] = (),
+) -> None:
     client = ui.context.client
     active: Attempt | None = None
     defaults = Settings(data / "model/silero/v5_6_ru.pt", data / "model/silero/v3_en.pt")
@@ -110,6 +117,9 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         config: Config, text: str | None = None, generation: QwenGeneration | F5Generation | None = None
     ) -> None:
         backend.set_value(config.backend)
+        if isinstance(config, Settings):
+            rvc_enabled.set_value(config.rvc_voice is not None)
+            rvc_voice.set_value(config.rvc_voice)
         normalize_text.set_value(config.normalize_text)
         accent_text.set_value(config.accent_text if isinstance(config, (Settings, F5Settings)) else False)
         if isinstance(config, F5Settings):
@@ -154,6 +164,8 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         ui.run_javascript(f"window.listen(...{json.dumps(args)})", timeout=3)
 
     def selected() -> Config:
+        if backend.value == "Silero" and rvc_enabled.value and not rvc_voice.value:
+            raise ValueError("Выберите голос RVC")
         if backend.value == "Qwen":
             return qwen_settings(
                 data,
@@ -189,6 +201,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             en_voice=en_voice.value,
             normalize_text=normalize_text.value,
             accent_text=accent_text.value,
+            rvc_voice=rvc_voice.value if rvc_enabled.value else None,
         )
 
     def reset_preview() -> None:
@@ -389,6 +402,23 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             with ui.row():
                 q_limit = ui.number("Лимит знаков Qwen", value=600, min=1, max=600)
                 q_warm = ui.checkbox("Прогрев Qwen", value=True)
+    with ui.card().classes("w-full").bind_visibility_from(backend, "value", value="Silero"):
+        ui.label("RVC · обработка после синтеза, CUDA")
+        rvc_enabled = ui.checkbox("Преобразовать готовую запись", value=False)
+        rvc_voice = (
+            ui.select(
+                {voice.id: voice.name for voice in rvc_voices},
+                label="Голос RVC",
+                value=rvc_voices[0].id if rvc_voices else None,
+            )
+            .props("outlined clearable")
+            .classes("w-full")
+        )
+        rvc_voice.bind_enabled_from(rvc_enabled, "value")
+        if not rvc_voices or len(devices) == 1:
+            rvc_enabled.disable()
+            ui.label("Для RVC нужны CUDA и голоса в model/rvc/voices/.").classes("text-slate-600")
+
     with ui.card().classes("w-full"):
         with ui.row():
             actions.append(ui.button("Загрузить", on_click=partial(submit, "load")).props("flat"))
@@ -420,7 +450,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             ru,
             en,
         )
-        for control in (*controls, limit):
+        for control in (*controls, limit, rvc_enabled, rvc_voice):
             control.on_value_change(switch)
 
         preparation = {"Silero": (False, False), "Qwen": (False, False), "F5": (True, True)}
@@ -474,6 +504,8 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                     voice += f" · seed {profile_f5.seed} · speed {profile_f5.speed:g} · steps {profile_f5.steps}"
             else:
                 voice = f"{config.ru_voice} / {config.en_voice if clip.english_loaded else 'без EN'}"
+                if config.rvc_voice:
+                    voice += f" · RVC {config.rvc_voice}"
             ui.label(
                 f"{config.backend} · {voice} · первый PCM {clip.first_pcm_s:.3f} с · "
                 f"{config.device} · {clip.duration_s:.2f} с · {clip.sample_rate} Гц · "
@@ -580,6 +612,8 @@ def run_app(data: Path, port: int) -> None:
         for gpu in range(torch.cuda.device_count()):
             devices[f"cuda:{gpu}"] = f"GPU {gpu} · {torch.cuda.get_device_name(gpu)}"
     phrases = load_phrases()
+    root = data / "model/rvc"
+    rvc_voices = list_voices(root) if (root / "voices").is_dir() else ()
     script = Path(__file__).with_name("player.js").read_text(encoding="utf-8")
     configure_logging(LoggingConfig(application="ttslab-gui"))
     controller = Controller(logger=get_logger(tool="tts_gui"), data=data)
@@ -600,7 +634,7 @@ def run_app(data: Path, port: int) -> None:
         @ui.page("/")
         def index() -> None:
             ui.add_body_html(f"<script>{script}</script>")
-            build_ui(controller, data, phrases, devices)
+            build_ui(controller, data, phrases, devices, rvc_voices)
 
         ui.run(host="127.0.0.1", port=port, title="TTSlab · Сравнение речи", language="ru", reload=False, show=False)
     finally:

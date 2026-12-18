@@ -83,7 +83,9 @@ uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qw
 
 ## Listening tool
 
-Run `just gui` (or `uv run --extra silero --extra qwen --extra f5 --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
+In the Silero panel only, enable «Преобразовать готовую запись» and select «Голос RVC». Requires CUDA and the [RVC catalog](index.md#rvc-voice-conversion) at startup. First PCM includes whole-clip conversion. WAV retains the native voice rate, TOML the voice ID. Check the four local finalists with `uv run --extra silero --extra normalize --extra rvc --extra rvc-index pytest -m model tests/test_rvc.py`.
+
+Run `just gui` (or `uv run --extra silero --extra qwen --extra f5 --extra rvc --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
 and open `http://127.0.0.1:8080`. Omit the ONNX `--with` outside the Lumivox workspace.
 Use `just gui --help` for `--port` and `--data`.
 Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.

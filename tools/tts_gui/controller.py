@@ -12,6 +12,7 @@ from collections.abc import Generator
 from lumivox_core.logger import Logger
 
 from lumivox_ttslab.f5 import F5TTS, F5Generation
+from lumivox_ttslab.rvc import RVC, RVCVoice
 from lumivox_ttslab.qwen import QwenTTS, QwenGeneration
 from lumivox_ttslab.accent import AccentedText, RussianAccent
 from lumivox_ttslab.silero import SileroTTS
@@ -105,6 +106,8 @@ class Controller:
         self._preparation_lock = threading.Lock()
         self._normalizer: RussianNormalizer | None = None
         self._accent: RussianAccent | None = None
+        self._rvc_engine: RVC | None = None
+        self._rvc_voice: RVCVoice | None = None
 
     def claim(
         self,
@@ -148,6 +151,7 @@ class Controller:
         try:
             if attempt.action == "load":
                 self._get_instance(attempt.settings, attempt)
+                self._load_voice(attempt.settings, attempt)
             elif attempt.action == "generate":
                 config = attempt.settings
                 normalized, accented = self.prepare(
@@ -160,6 +164,9 @@ class Controller:
                     raise _SetupError(f"После подготовки текст превышает лимит {config.max_chars} символов")
                 self._check_cancelled(attempt)
                 instance, setup_s = self._get_instance(config, attempt)
+                voice, voice_setup = self._load_voice(config, attempt)
+                if voice_setup is not None:
+                    setup_s = (setup_s or 0) + voice_setup
                 reference_text = ""
                 if isinstance(config, F5Settings):
                     reading, marked = self.prepare(
@@ -195,12 +202,18 @@ class Controller:
                 self._check_cancelled(attempt)
                 if first_pcm_s is None:
                     raise ValueError("Синтез не вернул аудио")
+                pcm = b"".join(chunks)
+                sample_rate = instance.model.sample_rate
+                if voice is not None:
+                    converted = voice.convert(pcm, sample_rate=sample_rate, cancelled=attempt._cancelled.is_set)
+                    pcm, sample_rate = converted.pcm, converted.sample_rate
+                    first_pcm_s = synthesis_s = time.monotonic() - started
                 result = Result(
                     text=attempt.text,
                     settings=config,
-                    pcm=b"".join(chunks),
+                    pcm=pcm,
                     first_pcm_s=first_pcm_s,
-                    sample_rate=instance.model.sample_rate,
+                    sample_rate=sample_rate,
                     synthesis_s=synthesis_s,
                     setup_s=setup_s,
                     english_loaded=instance.english_loaded,
@@ -417,7 +430,13 @@ class Controller:
         if isinstance(settings, F5Settings):
             return replace(settings, device=device, normalize_text=False, accent_text=False)
         return replace(
-            settings, device=device, ru_voice="xenia", en_voice="en_0", normalize_text=False, accent_text=False
+            settings,
+            device=device,
+            ru_voice="xenia",
+            en_voice="en_0",
+            normalize_text=False,
+            accent_text=False,
+            rvc_voice=None,
         )
 
     def _construct(self, settings: Config) -> SileroTTS | QwenTTS | F5TTS:
@@ -466,6 +485,9 @@ class Controller:
             instance.model.close()
 
     def _unload_all(self) -> None:
+        if self._rvc_engine is not None:
+            self._rvc_engine.close()
+            self._rvc_engine = self._rvc_voice = None
         with self._preparation_lock:
             self._accent = None
             self._normalizer = None
@@ -474,6 +496,22 @@ class Controller:
             self._instances.clear()
         for instance in instances:
             instance.model.close()
+
+    def _load_voice(self, config: Config, attempt: Attempt) -> tuple[RVCVoice | None, float | None]:
+        if not isinstance(config, Settings) or config.rvc_voice is None:
+            return None, None
+        if self._rvc_voice is not None and self._rvc_voice.id == config.rvc_voice:
+            return self._rvc_voice, None
+        self._check_cancelled(attempt)
+        started = time.monotonic()
+        if self._rvc_engine is None:
+            self._rvc_engine = RVC(self._data / "model/rvc", logger=self._logger)
+        if self._rvc_voice is not None:
+            self._rvc_voice.close()
+            self._rvc_voice = None
+        self._check_cancelled(attempt)
+        self._rvc_voice = self._rvc_engine.create(config.rvc_voice)
+        return self._rvc_voice, time.monotonic() - started
 
     def _evict_oldest(self, device: str) -> bool:
         with self._lock:
@@ -534,6 +572,11 @@ class Controller:
             return "Недостаточно памяти для загрузки модели"
         if isinstance(exc, _SetupError):
             return str(exc)
+        if isinstance(attempt.settings, Settings) and attempt.settings.rvc_voice is not None:
+            if isinstance(exc, ImportError):
+                return "Для RVC проверьте установку CUDA-зависимостей и локальные файлы модели."
+            if isinstance(exc, FileNotFoundError):
+                return "Проверьте локальные файлы RVC в model/rvc/."
         if isinstance(attempt.settings, F5Settings):
             if isinstance(exc, ImportError):
                 return "Для F5 установите дополнение [f5]."

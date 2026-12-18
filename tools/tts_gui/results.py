@@ -41,6 +41,7 @@ class Settings:
     en_voice: str = "en_0"
     normalize_text: bool = False
     accent_text: bool = False
+    rvc_voice: str | None = None
 
     def __post_init__(self) -> None:
         if self.ru_voice not in RU_VOICES or self.en_voice not in EN_VOICES:
@@ -55,6 +56,8 @@ class Settings:
             raise TypeError("warmup must be a bool")
         if not isinstance(self.normalize_text, bool) or not isinstance(self.accent_text, bool):
             raise TypeError("text preparation switches must be bools")
+        if self.rvc_voice is not None and (not isinstance(self.rvc_voice, str) or not self.rvc_voice.strip()):
+            raise ValueError("rvc_voice must be a non-empty voice id or None")
         if isinstance(self.max_chars, bool) or not isinstance(self.max_chars, int) or self.max_chars < 1:
             raise ValueError("max_chars must be a positive integer")
         if not isinstance(self.backend, str) or not self.backend.strip():
@@ -191,6 +194,11 @@ def metadata(result: Result) -> bytes:
             "device": result.settings.device,
             "warmup": result.settings.warmup,
             "max_chars": result.settings.max_chars,
+            **(
+                {"rvc_voice": result.settings.rvc_voice}
+                if isinstance(result.settings, Settings) and result.settings.rvc_voice
+                else {}
+            ),
         },
     }
     config = result.settings

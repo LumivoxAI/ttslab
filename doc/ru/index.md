@@ -133,6 +133,12 @@ speed 0.3–2 и steps 4–64. `synthesize` принимает `cancel` типа
 `RussianNormalizer.prepare`, затем `RussianAccent.prepare`; передайте в F5
 соответствующую строку `.marked`, сохранив `.original` отдельно.
 
+## Конвертация голоса RVC
+
+Установите `uv add '/path/to/ttslab[rvc]'` для CUDA, добавив `rvc-index` только для поиска по индексу. [Подготовьте файлы и проверьте конвертацию](../llm/lumivox-ttslab/references/rvc.md): в `model/rvc/` нужны `contentvec/`, `rmvpe/rmvpe.pt` и `voices/<id>/model.pth` (RVC v2, F0, HiFi-GAN, 40 или 48 кГц). `voice.toml` с полем `name` и `model.index` необязательны. Используйте только доверенные файлы.
+
+У открытого `RVC(root)` вызов `rvc.voices()` перечисляет голоса; `rvc.create("masha")` загружает и прогревает голос без индекса. `voice.convert(pcm, sample_rate=24000)` принимает целую запись моно S16LE от 50 мс и возвращает `.pcm` и `.sample_rate`. По умолчанию частота родная, для пересчёта задайте `output_sample_rate`. Параметр `voice_converter=voice` доступен только в `SpeechPipeline.silero()`: конвертация выполняется до выдачи каждого готового сегмента, результат остаётся 24 кГц. Закрывайте сначала пайплайн, затем голос и движок. Ошибка не подменяет результат исходным голосом.
+
 ## Потоковый синтез из фрагментов текста
 
 `SpeechPipeline` и `SpeechStream` обеспечивают ограниченный по памяти потоковый
@@ -176,7 +182,7 @@ accent_path, device="cuda", generation=F5Generation(),
 max_pending_chars=4096, max_pending_audio=2)` и
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
 ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
-max_pending_audio=2)` принимают `str` или `Path`. Установите `[f5,normalize,accent]`
+max_pending_audio=2, voice_converter=None)` принимают `str` или `Path`. Установите `[f5,normalize,accent]`
 или `[silero,normalize]` соответственно.
 `pipe.sample_rate` доступен только для чтения. `pipe.stream(speculative=False)`
 создаёт единственный активный поток. `push_text(str)` принимает произвольные

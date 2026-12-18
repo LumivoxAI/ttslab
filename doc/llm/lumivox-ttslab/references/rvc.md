@@ -1,0 +1,42 @@
+# RVC v2 voice conversion
+
+On Linux, Python 3.13–3.14 and CUDA, install `uv add '/path/to/ttslab[rvc]'`. For retrieval use `[rvc,rvc-index]`; add `silero,normalize` for [SpeechPipeline.silero](pipeline.md). No training tools, playback or downloads. Only use trusted local weights **and indexes**. Check separate permissions before using or sharing a voice.
+
+Under the directory passed to `RVC` install:
+
+- `contentvec/config.json` and `contentvec/pytorch_model.bin` from [Applio ContentVec](https://huggingface.co/IAHispano/Applio/tree/main/Resources/embedders/contentvec); tested weights SHA-256 `d8dd400e054ddf4e6be75dab5a2549db748cc99e756a097c496c099f65a4854e`.
+- `rmvpe/rmvpe.pt` from [lj1995](https://huggingface.co/lj1995/VoiceConversionWebUI/blob/e6d0c1a17da07c33557852f9dfa2bd44cc75737d/rmvpe.pt), SHA-256 `6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193`.
+- `voices/<id>/model.pth`: exported v2 F0 HiFi-GAN, 40 or 48 kHz, speaker 0. Optional `voice.toml` with a top-level `name = "Display name"` (defaults to ID); optional matching `model.index` (FAISS L2, 768 dimensions). Example: extract `ru-masha_200e_30600s.pth` and `ru-masha.index` from [ru-masha-200.zip](https://github.com/Friskes/voice-changer/releases/tag/v1.0.0) under `voices/masha/`, renaming them as above. Retain the [Dialogs terms](https://github.com/Friskes/voice-changer/blob/main/model/LICENSE-Dialogs-OpenRAIL.md); SnowieV3.1 pretrain license unspecified.
+
+Run from the data root with [Silero](silero.md) installed (`[silero,normalize,rvc]`):
+
+```python
+from lumivox_ttslab import SpeechPipeline, write_wav
+from lumivox_ttslab.rvc import RVC, list_voices
+
+root = "model/rvc"
+print([(v.id, v.name) for v in list_voices(root)])
+with RVC(root) as rvc, rvc.create("masha") as voice:
+    with SpeechPipeline.silero("model/silero/v5_6_ru.pt", device="cuda", voice_converter=voice) as pipe:
+        stream = pipe.stream()
+        stream.push_text("Как прошёл твой день?")
+        stream.end_input()
+        pcm = b"".join(block.pcm for block in stream)
+        write_wav("converted.wav", pcm, sample_rate=pipe.sample_rate)
+```
+
+For standalone conversion of an existing mono S16LE clip (bytes, at least 50 ms), without any TTS backend:
+
+```python
+from wave import open as open_wave
+from lumivox_ttslab.rvc import RVC
+from lumivox_ttslab import write_wav
+
+with open_wave("input.wav", "rb") as wav, RVC("model/rvc") as rvc:
+    assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
+    with rvc.create("masha") as voice:
+        audio = voice.convert(wav.readframes(wav.getnframes()), sample_rate=wav.getframerate())
+        write_wav("native.wav", audio.pcm, sample_rate=audio.sample_rate)
+```
+
+`RVC(root, *, device="cuda", logger=None)` also accepts `cuda:N`. `voices()` and `list_voices(root)` enumerate IDs and names without opening checkpoints. `create(id, *, pitch=0, index_rate=0.0, protect=0.5, rms_mix_rate=1.0)` loads and warms one generator before returning. Reuse it across requests. Pitch is integer semitones −24…24. Positive index rate (≤1) requires a matching index; no silent fallback. Lower protect (0…0.5) reduces retrieval on unvoiced frames. RMS mix 0 follows input volume, 1 keeps generated volume. `voice.sample_rate` is native. Use `output_sample_rate=24000` to resample, `cancelled=event.is_set` to raise `concurrent.futures.CancelledError` between stages. Inference is serialized per engine; repeated calls can differ. Closing the engine closes every voice. Only `SpeechPipeline.silero()` borrows the voice; close the pipeline first. Conversion runs once per completed segment, preserves original offsets and returns 24 kHz. No per-block Qwen conversion. Check for intelligible words, clean consonants and natural endings by listening; successful decoding alone is insufficient.

@@ -63,4 +63,6 @@ through `SpeechPipeline` and `SpeechStream`. See the [streaming pipeline guide](
 for executable setup, backpressure, cancellation and language limitations; these
 APIs do not replace the existing low-level F5 and Silero calls.
 
+Use `[rvc]` for [CUDA voice conversion](doc/en/index.md#rvc-voice-conversion) of complete recordings or pass a loaded voice as `voice_converter=` to `SpeechPipeline.silero()`. `[rvc-index]` adds optional FAISS retrieval. The adapted inference code includes [Applio MIT terms](LICENSE-Applio).
+
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

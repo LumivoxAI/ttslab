@@ -1,0 +1,4 @@
+# Handoff and maintenance
+
+- Prove a clean installation without the removed framework, transitive imports, builder tools or implicit downloads. Report environment, model, cache and image sizes separately. State tested limits, unresolved risks and rollback criteria. A small screen is not a service-level guarantee.
+- After API agreement, keep an independent reproducible builder (for example `recipes/<model>/`) with its own environment, reference implementation, export and verification commands. Record versions, target matrix, hashes, measured deltas and regeneration steps. Before authorized publication verify redistribution rights and notices for code, kernels, weights and data; exclude private inputs, derived content and caches. Verify clean retrieval, hashes and inference before approved cleanup. Preserve the recipe and shared assets.

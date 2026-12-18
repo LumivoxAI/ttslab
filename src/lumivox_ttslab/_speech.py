@@ -2,6 +2,7 @@
 
 from typing import Protocol
 from threading import Event
+from collections.abc import Callable
 
 
 class BusyError(RuntimeError):
@@ -29,3 +30,22 @@ class Renderer(Protocol):
     def render(self, prepared: str, cancel: Event) -> bytes: ...
 
     def close(self) -> None: ...
+
+
+class ConvertedAudio(Protocol):
+    @property
+    def pcm(self) -> bytes: ...
+
+    @property
+    def sample_rate(self) -> int: ...
+
+
+class VoiceConverter(Protocol):
+    def convert(
+        self,
+        pcm: bytes,
+        *,
+        sample_rate: int,
+        output_sample_rate: int | None = None,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> ConvertedAudio: ...

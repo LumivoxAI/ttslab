@@ -112,6 +112,7 @@ def settings(
     en_voice: str = "en_0",
     normalize_text: bool = False,
     accent_text: bool = False,
+    rvc_voice: str | None = None,
 ) -> Settings:
     if not all(isinstance(s, str) for s in (ru, en, device)) or not isinstance(warmup, bool):
         raise ValueError("Проверьте параметры загрузки")
@@ -129,4 +130,5 @@ def settings(
         en_voice=en_voice,
         normalize_text=normalize_text,
         accent_text=accent_text,
+        rvc_voice=rvc_voice,
     )

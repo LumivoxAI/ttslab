@@ -83,7 +83,9 @@ uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qw
 
 ## Прослушивание
 
-В клоне запустите `just gui` (`uv run --extra silero --extra qwen --extra f5 --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`)
+Только на вкладке Silero включите «Преобразовать готовую запись» и выберите «Голос RVC». Нужны CUDA и [каталог RVC](index.md#конвертация-голоса-rvc). Список читается при старте. Задержка до PCM включает конвертацию всей записи. WAV сохраняет частоту модели, TOML — идентификатор голоса. Для проверки четырёх локальных финалистов: `uv run --extra silero --extra normalize --extra rvc --extra rvc-index pytest -m model tests/test_rvc.py`.
+
+В клоне запустите `just gui` (`uv run --extra silero --extra qwen --extra f5 --extra rvc --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`)
 и откройте `http://127.0.0.1:8080`. Вне workspace уберите ONNX `--with`.
 Параметры `--port` и `--data`: `just gui --help`.
 Нажмите Ctrl+C один раз: инструмент отменит задание, дождётся текущего вызова модели или блока и выгрузит веса.

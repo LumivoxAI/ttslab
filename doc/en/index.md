@@ -131,6 +131,12 @@ transcript, call `RussianNormalizer.prepare` followed by `RussianAccent.prepare`
 when using the optional text stages; pass each `.marked` string to F5 in its
 corresponding argument and retain `.original` separately.
 
+## RVC voice conversion
+
+Install `uv add '/path/to/ttslab[rvc]'` for CUDA, adding `rvc-index` only for FAISS retrieval. [Artifact setup and runnable examples](../llm/lumivox-ttslab/references/rvc.md) cover `contentvec/`, `rmvpe/rmvpe.pt` and `voices/<id>/model.pth` under `model/rvc/` (v2 F0 HiFi-GAN, 40 or 48 kHz). Optional files: `voice.toml` with `name` and `model.index`. Use only trusted artifacts.
+
+Use `rvc.voices()` on an open `RVC(root)`, then `voice = rvc.create("masha")` to load and warm a voice. `voice.convert(pcm, sample_rate=24000)` takes a complete mono S16LE clip of at least 50 ms and returns `.pcm` and `.sample_rate` at the native rate unless `output_sample_rate` is set. Only `SpeechPipeline.silero()` accepts `voice_converter=voice` for per-segment conversion before delivery at 24 kHz. Close the pipeline before the voice and engine. Conversion failure never falls back to the source voice.
+
 ## Stream speech from incremental text
 
 `SpeechPipeline` and `SpeechStream` provide bounded, single-stream incremental
@@ -174,7 +180,7 @@ accent_path, device="cuda", generation=F5Generation(),
 max_pending_chars=4096, max_pending_audio=2)` and
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
 ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
-max_pending_audio=2)` accept `str` or `Path`. Use `[f5,normalize,accent]` or
+max_pending_audio=2, voice_converter=None)` accept `str` or `Path`. Use `[f5,normalize,accent]` or
 `[silero,normalize]` respectively. `pipe.sample_rate` is read-only.
 `pipe.stream(speculative=False)` creates a single active stream. `push_text(str)`
 accepts arbitrary fragments (including whitespace); right context is preserved

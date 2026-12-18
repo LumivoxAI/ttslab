@@ -8,7 +8,7 @@ authors = [
 requires-python = ">=3.13,<3.15"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "LICENSE-Applio"]
 keywords = ["audio", "speech-synthesis", "text-to-speech"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
@@ -48,6 +48,15 @@ qwen = [
     "numpy>=2,<3",
     "soundfile>=0.13,<1",
 ]
+rvc = [
+    "torch==2.10.0",
+    "torchaudio==2.10.0",
+    "transformers==5.15.1",
+    "numpy>=2,<3",
+    "scipy>=1.15,<2",
+    "soxr>=1,<2",
+]
+rvc-index = ["faiss-cpu==1.16.1"]
 silero = ["torch==2.10.0", "numpy>=2,<3"]
 
 [build-system]
@@ -91,13 +100,21 @@ strict = true
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
-module = ["torch", "torch.*", "torchaudio.*", "vocos", "faster_qwen3_tts", "soundfile"]
+module = ["torch", "torch.*", "torchaudio.*", "vocos", "faster_qwen3_tts", "soundfile", "transformers", "faiss", "scipy.*", "soxr"]
 follow_imports = "skip"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["loudness", "normnorm", "ruaccent"]
 ignore_missing_imports = true
+
+# The adapted PyTorch graph uses dynamic Module attributes and optional tensors.
+[[tool.mypy.overrides]]
+module = ["lumivox_ttslab._rvc_generator.*", "lumivox_ttslab._rvc_pitch.*"]
+disallow_subclassing_any = false
+disallow_untyped_defs = false
+disallow_untyped_calls = false
+warn_return_any = false
 
 [project.urls]
 Homepage = "https://github.com/LumivoxAI/ttslab"
