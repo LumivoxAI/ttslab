@@ -58,4 +58,9 @@ and speed 1.0 for either checkpoint.
 The GUI runs Russian normalization then RUAccent Small on both target and
 reference by default; each stage can be independently disabled.
 
+Install `[f5,normalize,accent]` or `[silero,normalize]` for bounded incremental text synthesis
+through `SpeechPipeline` and `SpeechStream`. See the [streaming pipeline guide](doc/en/index.md#stream-speech-from-incremental-text)
+for executable setup, backpressure, cancellation and language limitations; these
+APIs do not replace the existing low-level F5 and Silero calls.
+
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

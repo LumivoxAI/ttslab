@@ -1,6 +1,6 @@
 ---
 name: lumivox-ttslab
-description: Установка lumivox-ttslab, нормализация русского текста с NormNorm, расстановка ударений с RUAccent, синтез с Silero, потоковый синтез русской речи с Qwen3-TTS или полный синтез фразы с F5-TTS из локальных весов, измерение и нормализация громкости готового PCM или запись WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
+description: Установка lumivox-ttslab, потоковый синтез из инкрементального текста через SpeechPipeline с локальным Silero или F5, нормализация русского текста с NormNorm, расстановка ударений с RUAccent, потоковый синтез русской речи с Qwen3-TTS, синтез с Silero или F5, измерение громкости готового PCM или запись WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
 ---
 
 # TTSlab
@@ -92,6 +92,84 @@ Euler вызывает `concurrent.futures.CancelledError`. Для освобо�
 включает оба
 этапа по умолчанию для целевого текста и референса, с отдельными переключателями;
 Python API не запускает обработку автоматически.
+
+## Потоковый синтез из фрагментов текста
+
+Установите `uv add '/path/to/ttslab[f5,normalize,accent]'` для F5 или
+`uv add '/path/to/ttslab[silero,normalize]'` для Silero. Этот API отдельный от
+существующих вызовов `F5TTS.synthesize` и `SileroTTS.synthesize`. Импорт
+`lumivox_ttslab` не загружает runtime моделей. Конструктор pipeline загружает и
+прогревает backend; отдельной команды flush или warmup нет.
+
+```python
+from pathlib import Path
+from lumivox_ttslab import SpeechPipeline
+from lumivox_ttslab.f5 import F5Generation
+
+with SpeechPipeline.f5(
+    Path("model/f5/sft_256k/espeech_tts_256k.pt"),
+    Path("model/f5/sft_256k/vocab.txt"),
+    Path("model/vocos/vocos-mel-24khz"),
+    reference_audio=Path("reference/my-voice/data.wav"),
+    reference_text=Path("reference/my-voice/data.lab").read_text(encoding="utf-8"),
+    accent_path=Path("model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a"),
+    device="cuda", generation=F5Generation(),
+) as pipe:
+    stream = pipe.stream()
+    stream.push_text("Добрый ")
+    stream.push_text("день!")
+    stream.end_input()
+    for audio in stream:
+        print(audio.start, audio.end, len(audio.pcm))
+```
+
+`SpeechPipeline.f5(checkpoint, vocab, vocos, *, reference_audio, reference_text,
+accent_path, device="cuda", generation=F5Generation(),
+max_pending_chars=4096, max_pending_audio=2)` и
+`SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
+ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
+max_pending_audio=2)` принимают `str | Path`. `pipe.sample_rate` доступен только
+для чтения. `pipe.stream(speculative=False)` создаёт единственный поток.
+`push_text(str)` принимает произвольные фрагменты; подготовка ждёт достаточного
+правого контекста. `end_input()` обозначает EOF; пустой или пробельный ввод —
+штатный EOF. `commit()` разрешает спекулятивную генерацию, `cancel()` отменяет
+поток. Оба метода идемпотентны и безопасны из любого потока; они не ждут
+заблокированного писателя или вывода модели. Перебирайте поток, чтобы получать
+`Audio` с готовым моно S16LE `pcm`, `sample_rate` и полуоткрытыми смещениями
+`start`/`end` в исходной Python-строке, включая пробелы. Это смещения сегмента,
+не времени отдельных слов.
+
+Слот синтеза один. Второй поток вызывает `BusyError`, пока предыдущий вывод
+модели не завершён или не отменён. Дочитывать PCM не обязательно. Очередь одного блокирующего
+писателя ограничена `max_pending_chars` (минимум 64); выход ограничен
+`max_pending_audio` сегментами (минимум 1). Допускается один блокирующий
+читатель. `wait_drained()` ждёт физического завершения рабочего потока, а не
+чтения PCM. Отмена итерации вызывает `concurrent.futures.CancelledError`.
+`pipe.close()` отменяет активный поток и присоединяет рабочий; используйте
+контекстный менеджер. `SynthesisError` — базовая ошибка выполнения;
+`InputTooLong` и `UnsupportedText` описывают ошибки подготовки. Слишком длинные
+сегменты возвращаются к границе исходного текста; неподдерживаемый текст не
+подменяется и не теряется.
+
+Для длинного ввода разделяйте запись и чтение. Вызывайте `commit()` и `cancel()`
+независимо от писателя: он может ждать освобождения любой очереди. Во время
+`wait_drained()` продолжайте чтение или сначала отмените поток. Хост удерживает
+звук до подтверждения и отбрасывает уже выданный PCM при прерывании.
+
+При `speculative=True` до `commit()` генерируется максимум один исходный сегмент,
+в том числе после EOF. `F5Generation` импортируется из `lumivox_ttslab.f5`.
+F5 работает только на CUDA; символьный словарь отвергает подготовленные символы,
+которых в нём нет (без подстановки unknown-токена). Цифры зависят от нормализации
+в русские слова. Другие языки и письменности поддерживаются, только если все
+подготовленные символы есть в выбранном словаре. NormNorm, затем RUAccent применяются
+к целевому тексту и референсу. Silero использует NormNorm и нативное ударение.
+Он направляет фрагменты ASCII-латиницы в
+английскую модель, кириллицы — в русскую; другие письменности отвергаются.
+Для английского нужна необязательная модель. Ограничения: 600 подготовленных
+символов и 60 секунд аудио на сегмент суммарно по всем языкам, включая
+расширение нормализации. Ни один backend не гарантирует произношение или
+идентичность голоса; храните разрешённые референсы локально и проверяйте
+критически важную речь.
 
 ## Потоковый синтез русской речи с Qwen3-TTS
 

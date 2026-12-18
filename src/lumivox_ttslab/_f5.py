@@ -34,9 +34,8 @@ from torch import Tensor
 from vocos import Vocos
 from torchaudio.functional import resample
 
-from .f5 import F5TTS, F5Generation
+from .f5 import _HOP, F5TTS, F5Generation, _frames
 
-_HOP = 256
 _RATE = F5TTS.sample_rate
 # Empirically pruned low-NFE schedules, expressed in 32nds before sway sampling.
 _EPSS = {
@@ -165,15 +164,20 @@ class Engine:
         pred, null = self._linear(_modulate(x, scale, shift), "proj_out").unbind()
         return pred + 2 * (pred - null)
 
-    def render(self, text: str, path: Path, transcript: str, generation: F5Generation, cancel: Event | None) -> bytes:
+    def render(
+        self,
+        text: str,
+        reference: Path | tuple[Tensor, float],
+        transcript: str,
+        generation: F5Generation,
+        cancel: Event | None,
+    ) -> bytes:
         with torch.inference_mode():
-            audio, gain = _reference(path)
+            audio, gain = _reference(reference) if isinstance(reference, Path) else reference
             start = audio.shape[-1] // _HOP
-            size = len(text.encode())
-            speed = generation.speed * (0.3 if size < 10 else 1.0)
-            frames = max(
-                start + max(2, int(start * size / len(transcript.encode()) / speed)), len(transcript) + len(text) + 1
-            )
+            frames = _frames(start, transcript, text, generation.speed)
+            if not 1 <= len(text) <= 600:
+                raise ValueError("Expected 1–600 characters")
             if frames * _HOP > 30 * _RATE:
                 raise ValueError("Estimated duration exceeds 30 seconds including reference; shorten the phrase")
             mel = self.vocos.feature_extractor.mel_spec(audio.to(self.device)).clamp_min_(1e-5).log_()

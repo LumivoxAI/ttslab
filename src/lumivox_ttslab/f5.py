@@ -30,6 +30,16 @@ class F5Generation:
             raise ValueError("steps must be an integer in [4, 64]")
 
 
+_HOP = 256
+
+
+def _frames(start: int, transcript: str, text: str, speed: float) -> int:
+    size = len(text.encode())
+    if size < 10:
+        speed *= 0.3
+    return max(start + max(2, int(start * size / len(transcript.encode()) / speed)), len(transcript) + len(text) + 1)
+
+
 class F5TTS:
     """One trusted local SFT-256K or RL-V2 checkpoint on CUDA, with caller-prepared text."""
 
