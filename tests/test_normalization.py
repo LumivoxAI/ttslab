@@ -13,6 +13,8 @@ pytest.importorskip("normnorm")
     ("text", "reading"),
     [
         ("д+уше", "д+уше"),
+        ("На двери висит зам+ок. Таймер на 2 мин.", "На двери висит зам+ок. Таймер на две минуты."),
+        ("з+амок и зам+ок. +5 °C", "з+амок и зам+ок. плюс пять градусов Цельсия"),
         ("+5 °C", "плюс пять градусов Цельсия"),
         ("2 + 2", "два плюс два"),
         ("C++", "C++"),
@@ -42,3 +44,4 @@ def test_normalize_then_accent() -> None:
     assert prepared.original == text
     assert prepared.marked == "В д+уше плюс пять гр+адусов Ц+ельсия, два плюс два, C++."
     assert accent.prepare(normalizer.prepare("В ду́ше 5 минут.")).marked == "В д+уше пять мин+ут."
+    assert accent.prepare(normalizer.prepare("На двери висит зам+ок.")).marked == "На двер+и вис+ит зам+ок."

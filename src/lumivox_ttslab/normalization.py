@@ -9,6 +9,7 @@ from collections.abc import Callable
 from lumivox_core.logger import Logger
 
 _RANGE_SIGN = re.compile(r"(?<=\d)(?:…|\.\.\.)(?=[+−-]\d)")
+_STRESS = re.compile(r"(?<!\+)\+(?=[аеёиоуыэюя])", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,4 +39,12 @@ class RussianNormalizer:
         """Verbalize the input without interpreting manual stress as arithmetic."""
         # NormNorm 0.2.1 leaves a sign attached to an ellipsis unspoken.
         source = _RANGE_SIGN.sub(r"\g<0> ", text) if "…" in text or "..." in text else text
-        return NormalizedText(text, self._process(source)["text"])
+        if not _STRESS.search(source):
+            return NormalizedText(text, self._process(source)["text"])
+        # A non-letter splits a word: NormNorm expands the suffix in «зам+ок.» to «около».
+        # Keep it a single Cyrillic token without hiding numeric signs or arithmetic.
+        marker = "ъьщ"
+        while marker in source:
+            marker += "щ"
+        reading = self._process(_STRESS.sub(marker, source))["text"]
+        return NormalizedText(text, reading.replace(marker, "+"))

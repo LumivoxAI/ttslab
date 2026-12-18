@@ -497,6 +497,18 @@ wheels = [
 ]
 
 [[package]]
+name = "encodec"
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "einops" },
+    { name = "numpy" },
+    { name = "torch" },
+    { name = "torchaudio" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/62/59/e47bbd0542d0e6f4ce9983d5eb458a01d4b42c81e5c410cb9e159b1061ae/encodec-0.1.1.tar.gz", hash = "sha256:36dde98ccfe6c51a15576476cadfcb3b35a63507b8b8555abd69889a6fba6772", size = 3736037, upload-time = "2022-10-25T16:13:21.471Z" }
+
+[[package]]
 name = "fastapi"
 version = "0.168.5"
 source = { registry = "https://pypi.org/simple" }
@@ -1056,6 +1068,13 @@ accent = [
     { name = "onnxruntime" },
     { name = "ruaccent" },
 ]
+f5 = [
+    { name = "numpy" },
+    { name = "soundfile" },
+    { name = "torch" },
+    { name = "torchaudio" },
+    { name = "vocos" },
+]
 loudness = [
     { name = "loudness" },
     { name = "numpy" },
@@ -1094,19 +1113,24 @@ requires-dist = [
     { name = "loudness", marker = "extra == 'loudness'", specifier = "==0.2.0" },
     { name = "lumivox-core", git = "https://github.com/LumivoxAI/core.git?rev=master" },
     { name = "normnorm", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'normalize'", url = "https://github.com/usunrise88/NormNorm/releases/download/v0.2.1/normnorm-0.2.1-cp312-abi3-manylinux_2_34_x86_64.whl" },
+    { name = "numpy", marker = "extra == 'f5'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'loudness'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'qwen'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'silero'", specifier = ">=2,<3" },
     { name = "onnxruntime", marker = "extra == 'accent'", specifier = "==1.25.1" },
     { name = "qwen-tts-hf", marker = "extra == 'qwen'", specifier = "==0.1.1.post1" },
     { name = "ruaccent", marker = "extra == 'accent'", specifier = "==2.0.0" },
+    { name = "soundfile", marker = "extra == 'f5'", specifier = ">=0.13,<1" },
     { name = "soundfile", marker = "extra == 'qwen'", specifier = ">=0.13,<1" },
+    { name = "torch", marker = "extra == 'f5'", specifier = "==2.10.0" },
     { name = "torch", marker = "extra == 'qwen'", specifier = "==2.10.0" },
     { name = "torch", marker = "extra == 'silero'", specifier = "==2.10.0" },
+    { name = "torchaudio", marker = "extra == 'f5'", specifier = "==2.10.0" },
     { name = "torchaudio", marker = "extra == 'qwen'", specifier = "==2.10.0" },
     { name = "transformers", marker = "extra == 'qwen'", specifier = "==5.15.1" },
+    { name = "vocos", marker = "extra == 'f5'", specifier = "==0.1.0" },
 ]
-provides-extras = ["accent", "loudness", "normalize", "qwen", "silero"]
+provides-extras = ["accent", "f5", "loudness", "normalize", "qwen", "silero"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2885,6 +2909,25 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/19/05/d5a55e64d8ddea8dfae087168bbc124d1df73022e9b1fe9bd6b7acd19515/uvloop-0.24.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:52f083a6fa06b3510152d36a70434b4c01a61b094602148dee76eed5d58337ed", size = 4588227, upload-time = "2026-12-08T21:14:48.174Z" },
     { url = "https://files.pythonhosted.org/packages/0d/79/ff0cd2a747d25e78b8406e6efe1398ea65369e146ed6fb0fc3cf50e7a472/uvloop-0.24.0-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:cf276be66d37459b629855a23a3491cbd2109650e1f10fbbcb239ca9adca5172", size = 4432549, upload-time = "2026-12-08T21:14:49.61Z" },
     { url = "https://files.pythonhosted.org/packages/f1/c7/b275dfc3d96f9853a3b44685efd7ba5140d7f6d8652179125fc422f067e7/uvloop-0.24.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:ee589a643be984180baf8c3aab865cc0a214207f86654866e752563062f26eb8", size = 4406455, upload-time = "2026-12-08T21:14:51.05Z" },
+]
+
+[[package]]
+name = "vocos"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "einops" },
+    { name = "encodec" },
+    { name = "huggingface-hub" },
+    { name = "numpy" },
+    { name = "pyyaml" },
+    { name = "scipy" },
+    { name = "torch" },
+    { name = "torchaudio" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/db/48/1e4d3a4a97292e47ebaa18e3eae6ecb2f57bde47693ccab0e7acb23f9ffe/vocos-0.1.0.tar.gz", hash = "sha256:b488224dbe398ff7d4790a027ad659478b4bc02e465db992c62c12b32ca043d8", size = 21107, upload-time = "2023-10-14T00:57:29.631Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0a/45/82fe9b5696eb5dd4f84632f75b549b48bed0c33a5920b6309fbafd7e3477/vocos-0.1.0-py3-none-any.whl", hash = "sha256:0ac13eaef68596074301e912d781399b3defa4b4ca60b6bc52c8a4b9209ca235", size = 24085, upload-time = "2023-10-14T00:57:27.972Z" },
 ]
 
 [[package]]

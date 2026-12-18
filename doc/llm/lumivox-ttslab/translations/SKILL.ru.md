@@ -1,6 +1,6 @@
 ---
 name: lumivox-ttslab
-description: Установка lumivox-ttslab, нормализация русского текста с NormNorm, расстановка ударений с RUAccent, синтез с Silero или потоковый синтез русской речи с Qwen3-TTS из локальных весов, измерение и нормализация громкости готового PCM или запись WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
+description: Установка lumivox-ttslab, нормализация русского текста с NormNorm, расстановка ударений с RUAccent, синтез с Silero, потоковый синтез русской речи с Qwen3-TTS или полный синтез фразы с F5-TTS из локальных весов, измерение и нормализация громкости готового PCM или запись WAV на Python. Не для распознавания речи или воспроизведения на устройстве.
 ---
 
 # TTSlab
@@ -10,6 +10,79 @@ description: Установка lumivox-ttslab, нормализация рус�
 ```sh
 uv add '/path/to/ttslab[silero]'
 ```
+
+## Синтез русской речи с F5-TTS
+
+Установите `uv add '/path/to/ttslab[f5,normalize,accent]'`, чтобы использовать F5
+с теми же необязательными этапами подготовки текста, что и GUI. F5-TTS требует GPU NVIDIA с
+PyTorch для CUDA и совместимым драйвером. Дополнение `[f5]` закрепляет Torch и
+torchaudio 2.10.0, Vocos 0.1.0 и устанавливает soundfile с NumPy. Явно укажите
+локальные checkpoint, словарь и каталог Vocos; адаптер не скачивает веса. Используйте ESpeech RL-V2
+из [ESpeech-TTS-1_RL-V2](https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2),
+соответствующий словарь и
+[charactr/vocos-mel-24khz](https://huggingface.co/charactr/vocos-mel-24khz).
+В корне данных разместите:
+
+```text
+model/f5/rl_v2/espeech_tts_podcaster.pt
+model/f5/rl_v2/vocab.txt
+model/vocos/vocos-mel-24khz/config.yaml
+model/vocos/vocos-mel-24khz/pytorch_model.bin
+```
+
+Локальное имя checkpoint отличается от upstream `espeech_tts_rlv2.pt`.
+Проверьте SHA-256 checkpoint `2422df03cd4e939411edae06ab063b89340f70a6dee8cdeab812c4add1bdaa6c`,
+словаря `2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c`,
+конфигурации Vocos `da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc`
+и весов Vocos `97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a`.
+Проверьте условия upstream для модели и вокодера. Веса и референсы не включены.
+
+Используйте разрешённые локальные моно WAV одного диктора и дословную UTF-8
+расшифровку в `reference/<id>/data.wav` и `reference/<id>/data.lab` (не более
+12 секунд аудио). Храните эти файлы локально. `F5TTS.synthesize` блокируется до
+готовности целой фразы и возвращает готовый моно PCM S16LE, 24 кГц; это не
+потоковый синтез. Целевой текст ограничен 600 символами без крайних пробелов,
+расчётная суммарная длительность референса и результата — не более 30 секунд. API не подготавливает текст: передавайте итоговую
+обработанную строку и сохраняйте исходное написание у вызывающей стороны.
+Ручные знаки ударения `+` поддерживаются.
+
+```python
+from pathlib import Path
+from lumivox_ttslab.f5 import F5Generation, F5TTS
+from lumivox_ttslab.accent import RussianAccent
+from lumivox_ttslab.normalization import RussianNormalizer
+
+root = Path("/local/data")
+normalizer = RussianNormalizer()
+accent = RussianAccent(root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a")
+def prepare(text: str) -> str:
+    return accent.prepare(normalizer.prepare(text)).marked
+with F5TTS(root / "model/f5/rl_v2/espeech_tts_podcaster.pt",
+           root / "model/f5/rl_v2/vocab.txt",
+           root / "model/vocos/vocos-mel-24khz", device="cuda") as tts:
+    pcm = tts.synthesize(
+        prepare("Скажи з+амок."),
+        reference_audio=root / "reference/my-voice/data.wav",
+        reference_text=prepare((root / "reference/my-voice/data.lab").read_text(encoding="utf-8")),
+        generation=F5Generation(seed=42, speed=1.0, steps=32),
+    )
+    assert tts.sample_rate == 24000 and pcm and len(pcm) % 2 == 0
+```
+
+`F5TTS(checkpoint, vocab, vocos, *, device="cuda", logger=None)` принимает
+пути `str` или `Path` к checkpoint и словарю, а также каталог Vocos с
+`config.yaml` и `pytorch_model.bin`. `device` — `cuda` или `cuda:N`; перехода
+на CPU нет. Неизменяемый `F5Generation`: значения по умолчанию — seed 42,
+speed 1.0 и 32 шага; диапазоны — seed 0–2147483647, speed 0.3–2 и steps 4–64.
+`synthesize` принимает `cancel: threading.Event | None`; отмена между шагами
+Euler вызывает `concurrent.futures.CancelledError`. Для освобождения ресурсов
+используйте `close()` или контекстный менеджер. Для подготовки текста установите
+`[normalize,accent]`, для целевого текста и расшифровки референса отдельно
+вызовите `RussianNormalizer.prepare`, затем `RussianAccent.prepare`; передайте
+в F5 соответствующую строку `.marked` и сохраните `.original` отдельно. GUI
+включает оба
+этапа по умолчанию для целевого текста и референса, с отдельными переключателями;
+Python API не запускает обработку автоматически.
 
 ## Потоковый синтез русской речи с Qwen3-TTS
 
@@ -261,14 +334,15 @@ with SileroTTS(Path(os.environ["SILERO_RU"]), english_path=Path(os.environ["SILE
 
 В клоне TTSlab (не в установленном wheel) запустите
 `just gui --data /path/to/data` (just 1.54+) или
-`uv run --extra silero --extra qwen --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui --data /path/to/data` и откройте
+`uv run --extra silero --extra qwen --extra f5 --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui --data /path/to/data` и откройте
 `http://127.0.0.1:8080` (порт меняет `--port`). Вне workspace Lumivox уберите
 ONNX `--with`. Оставьте группу dev для NiceGUI, tomli-w и измерения громкости.
 Для семафоров POSIX NiceGUI нужна запись в `/dev/shm`.
 Нажмите Ctrl+C один раз: инструмент отменит задание, дождётся текущего вызова модели или блока и выгрузит веса.
-Глобальный выключенный по умолчанию флажок «Нормализовать текст» действует на
-Silero и Qwen. Независимый выключенный флажок «Расставлять ударения и ё» действует
-только для Silero. Нажмите «Обновить предпросмотр», чтобы увидеть «Исходный»,
+«Нормализовать текст» доступно для всех движков, «Расставлять ударения и ё» — для Silero и F5.
+Для F5 оба этапа по умолчанию включены, для остальных выключены. Выбор запоминается отдельно
+для каждого движка на странице. F5 и Qwen вытесняют друг друга из памяти при загрузке.
+Нажмите «Обновить предпросмотр», чтобы увидеть «Исходный»,
 «Нормализованный» и «С ударениями» без загрузки TTS или создания звука/истории;
 работают только включённые этапы. При отсутствии зависимости или артефактов
 появляется ошибка без обходного режима. Генерация и повтор используют те же
@@ -288,7 +362,11 @@ Silero и Qwen. Независимый выключенный флажок «Р�
 для одного пользователя хранит в памяти 12 общих для вкладок записей, удаляя
 старейшую незакреплённую первой.
 
-Модели загружаются по запросу. Для Silero на CPU не нужны CUDA и файлы Qwen.
+Модели загружаются по запросу. Для Silero на CPU не нужны CUDA и файлы Qwen/F5.
+Выберите F5, «Референс F5» и «Устройство F5», затем настройте seed, скорость и
+число шагов. «Повторить» использует сохранённый профиль; проверьте настройки в TOML.
+F5 проверяет отмену между шагами Эйлера. Для повтора сохраните те же файлы;
+после смены движка возможны небольшие численные расхождения.
 Выполните требования Qwen выше. Выберите Qwen, укажите каталог весов в разделе
 «Технические настройки Qwen» и выберите `reference/<id>/data.wav` + `data.lab`
 (по умолчанию `yuliya_gorokhova_v2_short`; для новых каталогов обновите страницу).

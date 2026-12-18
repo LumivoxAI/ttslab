@@ -51,6 +51,80 @@ before rounding to nearest, ties to even. No compression. Boost is capped at
 to keep sample peaks ≤ −1 dBFS, not a true-peak guarantee. Check the achieved
 level: limits, quantization and gating can prevent an exact match.
 
+## Synthesize Russian speech with F5-TTS
+
+Install `uv add '/path/to/ttslab[f5]'` for synthesis. For GUI-equivalent text
+preparation, use `uv add '/path/to/ttslab[f5,normalize,accent]'`. F5-TTS requires an NVIDIA GPU with a
+CUDA-capable PyTorch runtime and a compatible driver. The `[f5]` extra pins
+Torch and torchaudio 2.10.0 and Vocos 0.1.0; it also installs soundfile and
+NumPy. Supply local checkpoint and vocabulary files and a Vocos directory; the adapter
+never downloads model files.
+Use the ESpeech RL-V2 checkpoint and matching vocabulary from
+[ESpeech-TTS-1_RL-V2](https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2), plus
+[charactr/vocos-mel-24khz](https://huggingface.co/charactr/vocos-mel-24khz).
+The expected data-root layout is:
+
+```text
+model/f5/rl_v2/espeech_tts_podcaster.pt
+model/f5/rl_v2/vocab.txt
+model/vocos/vocos-mel-24khz/config.yaml
+model/vocos/vocos-mel-24khz/pytorch_model.bin
+```
+
+The local checkpoint name is not its upstream name: verify the contents against
+ESpeech `espeech_tts_rlv2.pt` (SHA-256
+`2422df03cd4e939411edae06ab063b89340f70a6dee8cdeab812c4add1bdaa6c`). Verify
+`vocab.txt` against upstream SHA-256
+`2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c`; Vocos
+`config.yaml` and `pytorch_model.bin` have SHA-256 values
+`da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc` and
+`97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a`.
+Artifacts and references are not bundled. Review the upstream checkpoint and
+vocoder terms before use.
+
+Use a local single-speaker mono WAV and its verbatim UTF-8 transcript at
+`reference/<id>/data.wav` and `reference/<id>/data.lab`. Keep reference material
+local and authorized; F5 accepts references up to 12 seconds. The API blocks
+for one complete phrase (at most 600 trimmed characters and 30 seconds estimated
+including reference) and returns complete mono S16LE PCM at 24 kHz. This is not streaming synthesis.
+
+```python
+from pathlib import Path
+from lumivox_ttslab.f5 import F5Generation, F5TTS
+from lumivox_ttslab.accent import RussianAccent
+from lumivox_ttslab.normalization import RussianNormalizer
+
+root = Path("/local/data")
+normalizer = RussianNormalizer()
+accent = RussianAccent(root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a")
+def prepare(text: str) -> str:
+    return accent.prepare(normalizer.prepare(text)).marked
+with F5TTS(root / "model/f5/rl_v2/espeech_tts_podcaster.pt",
+           root / "model/f5/rl_v2/vocab.txt",
+           root / "model/vocos/vocos-mel-24khz",
+           device="cuda") as tts:
+    pcm = tts.synthesize(
+        prepare("Скажи з+амок."),
+        reference_audio=root / "reference/my-voice/data.wav",
+        reference_text=prepare((root / "reference/my-voice/data.lab").read_text(encoding="utf-8")),
+        generation=F5Generation(seed=42, speed=1.0, steps=32),
+    )
+    assert tts.sample_rate == 24000 and pcm and len(pcm) % 2 == 0
+```
+
+`F5TTS(checkpoint, vocab, vocos, *, device="cuda", logger=None)` takes explicit
+`str` or `Path` files for checkpoint and vocabulary, and a Vocos directory
+containing `config.yaml` and `pytorch_model.bin`. `device` accepts `cuda` or
+`cuda:N`; there is no CPU fallback. `F5Generation` is immutable with defaults
+`seed=42`, `speed=1.0`, `steps=32`; supported ranges are seed 0–2147483647,
+speed 0.3–2 and steps 4–64. `synthesize` accepts `cancel` as a
+`threading.Event`; cancellation raises `concurrent.futures.CancelledError`
+between Euler steps. Use `close()` or a context manager to release resources.
+Keep manual `+` stress marks in text. For each of the target and reference
+transcript, call `RussianNormalizer.prepare` followed by `RussianAccent.prepare`
+when using the optional text stages; pass each `.marked` string to F5 in its
+corresponding argument and retain `.original` separately.
+
 ## Stream Russian speech with Qwen3-TTS
 
 Install `uv add '/path/to/ttslab[qwen]'` (or `[silero,qwen]` for both).

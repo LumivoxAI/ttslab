@@ -52,6 +52,22 @@ Follow [setup](index.md#prepare-russian-pronunciation) using
 Silero artifact above. Run `uv run --extra accent --extra silero --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_accent.py`.
 Omit `--with onnxruntime-gpu==1.25.1` outside the Lumivox workspace; the accentor uses CPU either way.
 
+## F5 CUDA test
+
+Install the optional synthesis and preprocessing dependencies with
+`uv sync --extra f5 --extra accent --extra normalize`. Use the
+[F5 setup](index.md#synthesize-russian-speech-with-f5-tts). Under
+`TTSLAB_DATA` (default: `../data` relative to the checkout), verify the four
+files listed there by their upstream SHA-256 values, especially the checkpoint
+whose local filename differs from upstream. Supply an authorized local
+`reference/<id>/data.wav` and `data.lab`; use audio no longer than 12 seconds.
+Use `yuliya_gorokhova_v2_short` as the test ID and the RUAccent Small assets above.
+Omit `--with onnxruntime-gpu==1.25.1` outside the Lumivox workspace:
+
+```sh
+uv run --extra f5 --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_f5_model.py
+```
+
 ## Qwen CUDA test
 
 Use the [Qwen setup](index.md#stream-russian-speech-with-qwen3-tts). Under
@@ -68,7 +84,7 @@ uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qw
 
 ## Listening tool
 
-Run `just gui` (or `uv run --extra silero --extra qwen --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
+Run `just gui` (or `uv run --extra silero --extra qwen --extra f5 --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
 and open `http://127.0.0.1:8080`. Omit the ONNX `--with` outside the Lumivox workspace.
 Use `just gui --help` for `--port` and `--data`.
 Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.
@@ -82,9 +98,10 @@ Pick Russian and English voices directly on the Silero panel; switching speakers
 reuses loaded weights. «Технические настройки» contains the CPU (default) and
 available CUDA GPU dropdown and file paths. The Silero panel accepts
 limits of 1–10000 trimmed characters (600 by default); audio is limited to 60 s.
-The global «Нормализовать текст» checkbox works for Silero and Qwen, and is off
-by default. The separate «Расставлять ударения и ё» checkbox is also off by
-default and applies only to Silero. Click «Обновить предпросмотр» to see «Исходный»,
+«Нормализовать текст» is available for all engines, «Расставлять ударения и ё» for Silero and F5.
+Both stages default on for F5 and off otherwise. The page remembers each engine's switches
+separately. Loading F5 replaces Qwen and vice versa.
+Click «Обновить предпросмотр» to see «Исходный»,
 «Нормализованный» and «С ударениями» without loading TTS or creating audio/history.
 Only enabled stages run. Missing optional dependencies or accent weights produce
 an explicit preview error, never a fallback. Generation and replay use the same
@@ -92,7 +109,7 @@ stages and snapshot the effective text; Qwen receives normalized text but no
 external stress marks. Install `[normalize]` for NormNorm and `[accent]` plus its
 local RUAccent artifacts for accentuation.
 
-Both engines load on demand. Silero on CPU needs neither CUDA nor Qwen artifacts.
+All three engines load on demand. Silero on CPU needs neither CUDA nor Qwen/F5 artifacts.
 Use the [Qwen prerequisites](index.md#stream-russian-speech-with-qwen3-tts) and the
 model test layout. Select Qwen, set the snapshot directory if needed, and pick a
 `reference/<id>/data.wav` and `data.lab` pair (default `yuliya_gorokhova_v2_short`).
@@ -107,11 +124,32 @@ texts. Talker settings do not make predictor output deterministic. Avoid unrelat
 concurrent sampling on the same GPU. Both stream to the worker;
 playback waits for completion. New Qwen settings replace the previous Qwen instance.
 
+Select the «F5» backend to use ESpeech RL-V2. «Референс F5» selects the local
+reference. «Seed F5» defaults to 42 (0–2147483647), «Скорость F5» to 1.0
+(0.3–2), «Шаги F5» to 32 (4–64), and «Лимит знаков F5» to 600 (1–600).
+«Устройство F5» selects CUDA (the first available GPU by default); without
+CUDA the selector is unavailable and the
+controller reports CUDA unavailable. Its checkpoint, vocabulary and Vocos
+directory are under `model/f5/rl_v2/` and `model/vocos/vocos-mel-24khz/`; see the
+[artifact layout and hashes](index.md#synthesize-russian-speech-with-f5-tts).
+Replay retains the exact F5 settings and device. Select a local
+`reference/<id>/data.wav` and matching `data.lab`; references may be up to 12 s.
+F5 accepts up to 600 trimmed text characters, estimates at most 30 s including
+reference. F5 synthesis blocks until the
+complete phrase is available; it is not streamed, even if the GUI plays it after
+completion. Russian normalization followed by RUAccent Small is enabled for both
+the target and reference by default. Disable either stage independently in the
+preprocessing controls; manual `+` stress is preserved. Missing extras or local
+RUAccent artifacts surface an error rather than silently skipping a selected
+stage. Original generated audio remains available for playback comparison and
+WAV export; TOML captures text, local paths and the F5 settings, never reference
+contents.
+
 Load explicitly or generate twice to check reuse. Setup includes optional warmup.
 First PCM measures time to nonempty host bytes; synthesis ends at stream exhaustion.
 Both exclude setup and playback. RTF = synthesis seconds / audio seconds. Changing
 model settings, cancelling or disconnecting discards pending output after the current
-block (whole call for Silero). Use the shared unload buttons to release weights.
+block (whole call for Silero, Euler step for F5). Use the shared unload buttons to release weights.
 
 Pin two clips with A and B. Use the corresponding keys outside inputs or «A → B».
 Play originals by default; optional matching attenuates only the pinned pair and

@@ -10,11 +10,12 @@ from fastapi import Response, HTTPException
 from nicegui import ui, app, run
 from lumivox_core.logger import LoggingConfig, get_logger, shutdown_logging, configure_logging
 
+from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 
-from .forms import QWEN_MODEL, DEFAULT_REFERENCE, settings, load_phrases, qwen_settings
-from .results import Config, Result, Settings, QwenSettings, wav, match, metadata
+from .forms import QWEN_MODEL, DEFAULT_REFERENCE, settings, f5_settings, load_phrases, qwen_settings
+from .results import Config, Result, Settings, F5Settings, QwenSettings, wav, match, metadata
 from .controller import Attempt, Controller
 
 
@@ -69,7 +70,12 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
 
     profile = QwenGeneration()
 
-    def set_generation(generation: QwenGeneration) -> None:
+    def set_generation(generation: QwenGeneration | F5Generation) -> None:
+        if isinstance(generation, F5Generation):
+            f5_seed.set_value(generation.seed)
+            f5_speed.set_value(generation.speed)
+            f5_steps.set_value(generation.steps)
+            return
         auto_seed.set_value(False)
         seed.set_value(generation.seed)
         temperature.set_value(generation.temperature)
@@ -82,10 +88,18 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         if name in phrases:
             editor.set_value(phrases[name])
 
-    def restore(config: Config, text: str | None = None, generation: QwenGeneration | None = None) -> None:
+    def restore(
+        config: Config, text: str | None = None, generation: QwenGeneration | F5Generation | None = None
+    ) -> None:
         backend.set_value(config.backend)
         normalize_text.set_value(config.normalize_text)
-        accent_text.set_value(config.accent_text if isinstance(config, Settings) else False)
+        accent_text.set_value(config.accent_text if isinstance(config, (Settings, F5Settings)) else False)
+        if isinstance(config, F5Settings):
+            f5_reference.set_value(config.reference.name)
+            f5_device.set_value(config.device)
+            f5_limit.set_value(config.max_chars)
+            if isinstance(generation, F5Generation):
+                set_generation(generation)
         if isinstance(config, QwenSettings):
             model.set_value(str(config.model_path))
             reference.set_value(config.reference.name)
@@ -95,7 +109,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             q_limit.set_value(config.max_chars)
             if generation is not None:
                 set_generation(generation)
-        else:
+        elif isinstance(config, Settings):
             ru.set_value(str(config.ru_path))
             en.set_value(str(config.english_path or ""))
             device.set_value(config.device)
@@ -109,8 +123,9 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
 
     def count() -> None:
         n = len(editor.value.strip())
-        maximum = q_limit.value if backend.value == "Qwen" else limit.value
-        counter.set_text(f"{n} / {maximum or '—'} знаков без крайних пробелов · до 60 с аудио")
+        maximum = q_limit.value if backend.value == "Qwen" else f5_limit.value if backend.value == "F5" else limit.value
+        audio_limit = "до 30 с вместе с референсом" if backend.value == "F5" else "до 60 с аудио"
+        counter.set_text(f"{n} / {maximum or '—'} знаков без крайних пробелов · {audio_limit}")
         counter.classes(replace="text-negative" if not n or n > (maximum or 0) else "text-slate-600")
 
     def play(stem: str | None = None, sequential: bool = False) -> None:
@@ -130,6 +145,18 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                 q_warm.value,
                 q_limit.value,
                 normalize_text=normalize_text.value,
+            )
+        if backend.value == "F5":
+            return f5_settings(
+                data,
+                f5_reference.value,
+                f5_device.value,
+                f5_seed.value,
+                f5_speed.value,
+                f5_steps.value,
+                f5_limit.value,
+                normalize_text=normalize_text.value,
+                accent_text=accent_text.value,
             )
         return settings(
             data,
@@ -160,7 +187,7 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
                 controller.prepare,
                 editor.value,
                 normalize=normalize_text.value,
-                accent=backend.value == "Silero" and accent_text.value,
+                accent=backend.value in ("Silero", "F5") and accent_text.value,
             )
         except (ValueError, RuntimeError, OSError, ImportError) as error:
             if revision == preview_revision:
@@ -172,7 +199,12 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         preview_fields["Нормализованный"].set_text(normalized)
         preview_fields["С ударениями"].set_text(accented.marked if accented else "—")
 
-    def selected_generation() -> QwenGeneration:
+    def selected_generation() -> QwenGeneration | F5Generation:
+        if backend.value == "F5":
+            try:
+                return F5Generation(seed=int(f5_seed.value), speed=f5_speed.value, steps=int(f5_steps.value))
+            except (TypeError, ValueError, OverflowError) as error:
+                raise ValueError(f"Проверьте параметры генерации F5: {error}") from None
         try:
             value = seed.value
             if auto_seed.value:
@@ -201,12 +233,12 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         text: str | None = None,
         autoplay: bool = False,
         loaded: Config | None = None,
-        generation: QwenGeneration | None = None,
+        generation: QwenGeneration | F5Generation | None = None,
     ) -> None:
         nonlocal active
         try:
             config = loaded or selected()
-            if action == "generate" and isinstance(config, QwenSettings) and loaded is None:
+            if action == "generate" and isinstance(config, (QwenSettings, F5Settings)) and loaded is None:
                 generation = selected_generation()
             token = controller.claim(
                 client.id, action, config, text if text is not None else editor.value, generation=generation
@@ -248,12 +280,12 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         )
         editor = ui.textarea("Текст", value=next(iter(phrases.values()))).props("outlined rows=3").classes("w-full")
         counter = ui.label()
-    backend = ui.toggle(["Silero", "Qwen"], value="Silero")
+    backend = ui.toggle(["Silero", "Qwen", "F5"], value="Silero")
     with ui.card().classes("w-full"):
         with ui.row():
             normalize_text = ui.checkbox("Нормализовать текст", value=False)
             accent_text = ui.checkbox("Расставлять ударения и ё", value=False)
-            accent_text.bind_enabled_from(backend, "value", backward=lambda value: value == "Silero")
+            accent_text.bind_enabled_from(backend, "value", backward=lambda value: value in ("Silero", "F5"))
         ui.label("Предпросмотр подготовки")
         preview_fields: dict[str, ui.label] = {}
         for name in ("Исходный", "Нормализованный", "С ударениями"):
@@ -288,9 +320,27 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             ui.label(f"Пути на сервере, относительно {data}")
             ru = ui.input("Русский · v5_6_ru", value=str(defaults.ru_path)).classes("w-full")
             en = ui.input("Английский · v3_en (необязательно)", value=str(defaults.english_path)).classes("w-full")
+    refs = {DEFAULT_REFERENCE}
+    refs.update(p.name for p in (data / "reference").glob("*") if p.is_dir() and not p.name.startswith("_"))
+    with ui.card().classes("w-full").bind_visibility_from(backend, "value", value="F5"):
+        with ui.row().classes("w-full"):
+            f5_reference = ui.select(sorted(refs), label="Референс F5", value=DEFAULT_REFERENCE).classes(
+                "grow basis-64"
+            )
+            gpu_devices = {key: value for key, value in devices.items() if key != "cpu"}
+            f5_device = ui.select(
+                gpu_devices or {"cuda": "CUDA"}, label="Устройство F5", value=next(iter(gpu_devices), "cuda")
+            ).classes("grow basis-48")
+            if not gpu_devices:
+                f5_device.disable()
+            f5_seed = ui.number("Seed F5", value=42, min=0, max=2_147_483_647).classes("w-36")
+            f5_speed = ui.number("Скорость F5", value=1.0, min=0.3, max=2, step=0.1).classes("w-32")
+            f5_steps = ui.number("Шаги F5", value=32, min=4, max=64, step=1).classes("w-32")
+        with ui.row():
+            f5_limit = ui.number("Лимит знаков F5", value=600, min=1, max=600)
+        ui.label("Референс: reference/<имя>/data.wav (моно, до 12 с) и data.lab (UTF-8). F5 · 24 кГц · CUDA.")
+
     with ui.card().classes("w-full").bind_visibility_from(backend, "value", value="Qwen"):
-        refs = {DEFAULT_REFERENCE}
-        refs.update(p.name for p in (data / "reference").glob("*") if p.is_dir() and not p.name.startswith("_"))
         with ui.row().classes("w-full"):
             reference = ui.select(sorted(refs), label="Референс", value=DEFAULT_REFERENCE).classes("grow basis-64")
             seed = ui.number("Seed", value=profile.seed, min=0, max=4294967295).classes("w-36")
@@ -326,10 +376,15 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         for source in (editor, backend, normalize_text, accent_text):
             source.on_value_change(reset_preview)
         controls = (
-            backend,
             normalize_text,
             accent_text,
             reference,
+            f5_reference,
+            f5_device,
+            f5_seed,
+            f5_speed,
+            f5_steps,
+            f5_limit,
             frames,
             full,
             q_limit,
@@ -344,6 +399,20 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
         )
         for control in (*controls, limit):
             control.on_value_change(switch)
+
+        preparation = {"Silero": (False, False), "Qwen": (False, False), "F5": (True, True)}
+        previous_backend = backend.value
+
+        def backend_changed() -> None:
+            nonlocal previous_backend
+            preparation[previous_backend] = normalize_text.value, accent_text.value
+            previous_backend = backend.value
+            normalize, accent = preparation[backend.value]
+            normalize_text.set_value(normalize)
+            accent_text.set_value(accent)
+            switch()
+
+        backend.on_value_change(backend_changed)
         count()
         with ui.row():
             actions.append(
@@ -369,12 +438,17 @@ def build_ui(controller: Controller, data: Path, phrases: dict[str, str], device
             if isinstance(config, QwenSettings):
                 mode = "весь текст" if config.non_streaming_mode else "по шагам"
                 voice = f"{config.reference.name} · блок {config.chunk_size} · {mode}"
-                if clip.generation is not None:
+                if isinstance(clip.generation, QwenGeneration):
                     g = clip.generation
                     voice += (
                         f" · seed {g.seed} · T {g.temperature:g} · top-k {g.top_k} · "
                         f"top-p {g.top_p:g} · sample {g.do_sample} · повтор {g.repetition_penalty:g}"
                     )
+            elif isinstance(config, F5Settings):
+                voice = config.reference.name
+                if isinstance(clip.generation, F5Generation):
+                    profile_f5 = clip.generation
+                    voice += f" · seed {profile_f5.seed} · speed {profile_f5.speed:g} · steps {profile_f5.steps}"
             else:
                 voice = f"{config.ru_voice} / {config.en_voice if clip.english_loaded else 'без EN'}"
             ui.label(

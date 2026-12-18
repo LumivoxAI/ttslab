@@ -2,12 +2,11 @@
 
 [Русская документация](doc/ru/index.md) · [English documentation](doc/en/index.md)
 
-TTSlab (`lumivox-ttslab`) is an embeddable Python text-to-speech library. It
-provides `SileroTTS` as an optional local-inference backend and writes generated
-mono PCM to WAV. Model weights are not bundled or downloaded automatically.
-Silero supports CPU and CUDA. Construction warms available voices by default;
-use a context manager to release them. Run `just benchmark` with both local
-weights for the [assistant latency and VRAM baseline](.agent/research/assistant.md).
+TTSlab (`lumivox-ttslab`) is an embeddable Python text-to-speech library. It provides optional local-inference backends for Silero, Qwen3-TTS and F5-TTS
+and writes generated mono PCM to WAV. Model weights are not bundled or downloaded
+automatically. Silero supports CPU and CUDA; Qwen and F5 require CUDA. Use a
+context manager to release model resources. The listening tool compares all
+three backends; see [development](doc/en/development.md#listening-tool).
 
 The optional `[normalize]` extra adds [Russian text normalization](doc/en/index.md#normalize-russian-text)
 before accentuation. Its [NormNorm 0.2.1](https://github.com/usunrise88/NormNorm)
@@ -29,7 +28,7 @@ just sync
 uv run python -c 'from lumivox_ttslab import write_wav; write_wav("silence.wav", bytes(9600), sample_rate=48000)'
 ```
 
-Run `just gui` to [compare Silero and CUDA Qwen](doc/en/development.md#listening-tool)
+Run `just gui` to [compare Silero, CUDA Qwen and CUDA F5](doc/en/development.md#listening-tool)
 in a browser at `http://127.0.0.1:8080`. Stop with Ctrl+C. The Russian UI, NiceGUI and TOML writer
 are development-only; the library does not play audio.
 For a local blind listening session, see the [Qwen Parity A/B test](doc/en/development.md#blind-parity-test).
@@ -48,5 +47,13 @@ loaded locally. No playback or incremental text input. Generation uses a fixed
 seed by default (`QwenGeneration(seed=42, ...)`) and exposes sampling controls
 with per-request overrides; this is replay-oriented, not a speaker-identity
 guarantee across texts. See the [API guide](doc/en/index.md#reproducible-qwen-generation).
+
+The independent `[f5]` extra adds [F5-TTS](doc/en/index.md#synthesize-russian-speech-with-f5-tts)
+on CUDA using the ESpeech RL-V2 checkpoint. Pass a complete phrase and local
+reference audio/transcript to `F5TTS`; synthesis returns complete 24 kHz mono
+S16LE bytes (not streaming). Model files are supplied explicitly and never
+fetched implicitly. `F5Generation` exposes seed, speed and Euler steps for
+replayable settings. The GUI runs Russian normalization then RUAccent Small on
+both target and reference by default; each stage can be independently disabled.
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

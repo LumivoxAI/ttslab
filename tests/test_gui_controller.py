@@ -12,10 +12,39 @@ import pytest
 from lumivox_core.logger import Logger
 
 from tools.tts_gui import controller
+from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.accent import AccentedText
 from lumivox_ttslab.silero import SileroTTS
-from tools.tts_gui.results import Config, Result, Settings, QwenSettings, metadata
+from tools.tts_gui.results import Config, Result, Settings, F5Settings, QwenSettings, metadata
+
+
+class FakeF5:
+    sample_rate = 24_000
+    instances: list[FakeF5] = []
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.closed = False
+        self.calls: list[tuple[str, str, F5Generation]] = []
+        self.instances.append(self)
+
+    def synthesize(
+        self,
+        text: str,
+        *,
+        reference_audio: Path,
+        reference_text: str,
+        generation: F5Generation,
+        cancel: threading.Event | None = None,
+    ) -> bytes:
+        assert reference_audio.is_file() and reference_text
+        if cancel is not None and cancel.is_set():
+            raise RuntimeError("cancelled")
+        self.calls.append((text, reference_text, generation))
+        return b"\x10\x00" * 32
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class FakeSilero:
@@ -111,6 +140,89 @@ def test_preview_and_synthesis_share_preparation_without_loading_tts(
     }
     _, raw = run(ctl, "generate", settings, text)
     assert raw and raw.setup_s is None and fake_silero.instances[0].calls[-1] == text
+
+
+@pytest.mark.model
+def test_f5_generation_preserves_prepared_string_and_replay_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    FakeF5.instances = []
+    monkeypatch.setattr(controller, "F5TTS", FakeF5)
+    ctl = controller.Controller(Mock(spec=Logger))
+    config = F5Settings(
+        tmp_path / "f5.pt",
+        tmp_path / "vocab.txt",
+        tmp_path / "vocos",
+        tmp_path / "reference/voice",
+        "cuda:0",
+    )
+    for path in (
+        config.checkpoint,
+        config.vocab,
+        config.vocos / "config.yaml",
+        config.vocos / "pytorch_model.bin",
+        config.reference / "data.wav",
+        config.reference / "data.lab",
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"ref")
+    generation = F5Generation(seed=17, speed=1.2, steps=24)
+    (config.reference / "data.lab").write_text("Таймер на 2 минуты.")
+    attempt = ctl.claim("gui", "generate", config, "На двери висит зам+ок.", generation)
+    result = ctl.execute(attempt)
+    assert result is not None and result.generation == generation
+    assert FakeF5.instances[0].calls == [("На двер+и вис+ит зам+ок.", "Т+аймер на две мин+уты.", generation)]
+    assert "минут" not in metadata(result).decode() and str(config.reference) not in metadata(result).decode()
+    assert tomllib.loads(metadata(result).decode())["generation"] == {"seed": 17, "speed": 1.2, "steps": 24}
+    ctl.shutdown()
+
+
+def test_qwen_and_f5_are_mutually_evicted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeF5.instances = []
+    monkeypatch.setattr(controller, "F5TTS", FakeF5)
+    qwen_model = tmp_path / "qwen"
+    qwen_model.mkdir()
+    reference = tmp_path / "reference/voice"
+    reference.mkdir(parents=True)
+    (reference / "data.wav").write_bytes(b"ref")
+    (reference / "data.lab").write_text("Привет", encoding="utf-8")
+    ctl = controller.Controller(Mock(spec=Logger), tmp_path)
+    monkeypatch.setattr(
+        ctl, "_construct", lambda config: FakeF5() if isinstance(config, F5Settings) else FakeSilero(config.model_path)
+    )
+    qwen = QwenSettings(qwen_model, reference, device="cuda:0", warmup=False)
+    f5 = F5Settings(
+        tmp_path / "f5.pt", tmp_path / "vocab.txt", tmp_path / "vocos", reference, "cuda:0", False, 600, False, False
+    )
+    for path in (f5.checkpoint, f5.vocab, f5.vocos / "config.yaml", f5.vocos / "pytorch_model.bin"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"ref")
+    run(ctl, "load", qwen)
+    qwen_instance = FakeSilero.instances[-1]
+    run(ctl, "load", f5)
+    assert ctl.snapshot().loaded == (f5,)
+    assert qwen_instance.closed
+    run(ctl, "load", qwen)
+    assert ctl.snapshot().loaded == (qwen,) and FakeF5.instances[0].closed
+    ctl.shutdown()
+
+
+def test_f5_missing_local_artifact_is_reported_without_loading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeF5.instances = []
+    monkeypatch.setattr(controller, "F5TTS", FakeF5)
+    ctl = controller.Controller(Mock(spec=Logger), tmp_path)
+    config = F5Settings(
+        tmp_path / "missing.pt",
+        tmp_path / "missing.txt",
+        tmp_path / "missing-vocos",
+        tmp_path / "reference/voice",
+        "cuda:0",
+        False,
+    )
+    _, result = run(ctl, "load", config)
+    assert result is None and not FakeF5.instances
+    assert "локальные веса F5" in (ctl.snapshot().error or "")
+    ctl.shutdown()
 
 
 def test_preview_reports_missing_accent_weights(tmp_path: Path) -> None:

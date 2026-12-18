@@ -1,10 +1,14 @@
+import math
 import tomllib
 from pathlib import Path
 
-from .results import Settings, QwenSettings
+from .results import Settings, F5Settings, QwenSettings
 
 DEFAULT_REFERENCE = "yuliya_gorokhova_v2_short"
 QWEN_MODEL = "model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stress-cf/c16b3af3db3095120efc1ebb73f6522442bcb3b1"
+F5_MODEL = "model/f5/rl_v2/espeech_tts_podcaster.pt"
+F5_VOCAB = "model/f5/rl_v2/vocab.txt"
+F5_VOCOS = "model/vocos/vocos-mel-24khz"
 
 
 def qwen_settings(
@@ -32,6 +36,45 @@ def qwen_settings(
         warmup,
         int(limit),
         normalize_text=normalize_text,
+    )
+
+
+def f5_settings(
+    root: Path,
+    reference: str,
+    device: str,
+    seed: float | None,
+    speed: float | None,
+    steps: float | None,
+    limit: float | None,
+    *,
+    normalize_text: bool = True,
+    accent_text: bool = True,
+) -> F5Settings:
+    if not reference or Path(reference).name != reference or reference == "..":
+        raise ValueError("Выберите каталог референса в reference/")
+    if seed is None or speed is None or steps is None or limit is None:
+        raise ValueError("Заполните числовые параметры F5")
+    if not all(math.isfinite(value) for value in (seed, speed, steps, limit)):
+        raise ValueError("Укажите конечные числовые параметры F5")
+    if int(seed) != seed or not 0 <= seed <= 2_147_483_647:
+        raise ValueError("Seed F5 — целое число от 0 до 2147483647")
+    if not 0.3 <= speed <= 2:
+        raise ValueError("Скорость F5 — от 0.3 до 2")
+    if int(steps) != steps or not 4 <= steps <= 64:
+        raise ValueError("Шаги F5 — целое число от 4 до 64")
+    if int(limit) != limit or not 1 <= limit <= 600:
+        raise ValueError("Лимит F5 — целое число от 1 до 600")
+    return F5Settings(
+        root / F5_MODEL,
+        root / F5_VOCAB,
+        root / F5_VOCOS,
+        root / "reference" / reference,
+        device,
+        False,
+        int(limit),
+        normalize_text,
+        accent_text,
     )
 
 

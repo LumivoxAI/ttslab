@@ -53,6 +53,80 @@ assert result.input_lufs == level and result.gain_db < 0 and len(result.pcm) == 
 Проверяйте достигнутый уровень: ограничения, квантование и порог измерения
 могут помешать точному совпадению.
 
+## Синтез русской речи с F5-TTS
+
+Установите `uv add '/path/to/ttslab[f5]'` для синтеза. Для подготовки текста,
+как в GUI, используйте `uv add '/path/to/ttslab[f5,normalize,accent]'`. F5-TTS требует GPU NVIDIA с
+PyTorch для CUDA и совместимым драйвером. Дополнение `[f5]` закрепляет Torch и
+torchaudio 2.10.0, Vocos 0.1.0 и устанавливает soundfile с NumPy. Явно укажите
+локальные checkpoint, словарь и каталог Vocos; адаптер не скачивает веса. Используйте ESpeech RL-V2
+и соответствующий словарь из
+[ESpeech-TTS-1_RL-V2](https://huggingface.co/ESpeech/ESpeech-TTS-1_RL-V2), а также
+[charactr/vocos-mel-24khz](https://huggingface.co/charactr/vocos-mel-24khz).
+Ожидаемая структура относительно корня данных:
+
+```text
+model/f5/rl_v2/espeech_tts_podcaster.pt
+model/f5/rl_v2/vocab.txt
+model/vocos/vocos-mel-24khz/config.yaml
+model/vocos/vocos-mel-24khz/pytorch_model.bin
+```
+
+Имя локального checkpoint отличается от upstream: проверьте содержимое по
+ESpeech `espeech_tts_rlv2.pt` (SHA-256
+`2422df03cd4e939411edae06ab063b89340f70a6dee8cdeab812c4add1bdaa6c`). Для
+`vocab.txt` SHA-256 upstream —
+`2a05f992e00af9b0bd3800a8d23e78d520dbd705284ed2eedb5f4bd29398fa3c`; SHA-256
+`config.yaml` и `pytorch_model.bin` Vocos —
+`da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc` и
+`97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a`.
+Веса и референсы не включены. Перед использованием проверьте условия upstream
+для checkpoint и вокодера.
+
+Используйте локальный моно WAV одного диктора с дословной UTF-8 расшифровкой в
+`reference/<id>/data.wav` и `reference/<id>/data.lab`. Храните разрешённые
+референсы локально; длительность аудио не более 12 секунд. API синхронно
+синтезирует одну целую фразу (не более 600 знаков без крайних пробелов и
+расчётных 30 секунд вместе с референсом), возвращая готовый моно PCM S16LE,
+24 кГц. Это не потоковый синтез: готовый PCM не
+является инкрементальной генерацией.
+
+```python
+from pathlib import Path
+from lumivox_ttslab.f5 import F5Generation, F5TTS
+from lumivox_ttslab.accent import RussianAccent
+from lumivox_ttslab.normalization import RussianNormalizer
+
+root = Path("/local/data")
+normalizer = RussianNormalizer()
+accent = RussianAccent(root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a")
+def prepare(text: str) -> str:
+    return accent.prepare(normalizer.prepare(text)).marked
+with F5TTS(root / "model/f5/rl_v2/espeech_tts_podcaster.pt",
+           root / "model/f5/rl_v2/vocab.txt",
+           root / "model/vocos/vocos-mel-24khz",
+           device="cuda") as tts:
+    pcm = tts.synthesize(
+        prepare("Скажи з+амок."),
+        reference_audio=root / "reference/my-voice/data.wav",
+        reference_text=prepare((root / "reference/my-voice/data.lab").read_text(encoding="utf-8")),
+        generation=F5Generation(seed=42, speed=1.0, steps=32),
+    )
+    assert tts.sample_rate == 24000 and pcm and len(pcm) % 2 == 0
+```
+
+`F5TTS(checkpoint, vocab, vocos, *, device="cuda", logger=None)` принимает
+явные пути `str` или `Path` к checkpoint и словарю, а также каталог Vocos с
+`config.yaml` и `pytorch_model.bin`. `device` принимает `cuda` или `cuda:N`;
+перехода на CPU нет. Неизменяемый `F5Generation` по умолчанию имеет `seed=42`,
+`speed=1.0`, `steps=32`; диапазоны — seed 0–2147483647, speed 0.3–2 и steps
+4–64. `synthesize` принимает `cancel` типа `threading.Event`; отмена между
+шагами Euler вызывает `concurrent.futures.CancelledError`. Для освобождения
+ресурсов используйте `close()` или контекстный менеджер. Сохраняйте ручные знаки ударения `+`. При включении необязательной подготовки
+для целевого текста и расшифровки референса отдельно вызовите
+`RussianNormalizer.prepare`, затем `RussianAccent.prepare`; передайте в F5
+соответствующую строку `.marked`, сохранив `.original` отдельно.
+
 ## Потоковый синтез русской речи с Qwen3-TTS
 
 Установите `uv add '/path/to/ttslab[qwen]'` (или `[silero,qwen]` для обеих моделей).

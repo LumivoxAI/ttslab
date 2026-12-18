@@ -11,12 +11,13 @@ from collections.abc import Generator
 
 from lumivox_core.logger import Logger
 
+from lumivox_ttslab.f5 import F5TTS, F5Generation
 from lumivox_ttslab.qwen import QwenTTS, QwenGeneration
 from lumivox_ttslab.accent import AccentedText, RussianAccent
 from lumivox_ttslab.silero import SileroTTS
 from lumivox_ttslab.normalization import NormalizedText, RussianNormalizer
 
-from .results import Config, Result, Settings, QwenSettings
+from .results import Config, Result, Settings, F5Settings, QwenSettings
 
 Action = Literal["load", "generate", "unload", "all"]
 Slot = Literal["A", "B"]
@@ -29,7 +30,7 @@ class Attempt:
     action: Action
     settings: Config
     text: str = ""
-    generation: QwenGeneration | None = None
+    generation: QwenGeneration | F5Generation | None = None
     _cancelled: threading.Event = field(default_factory=threading.Event, compare=False, repr=False)
 
 
@@ -48,16 +49,32 @@ class Snapshot:
 @dataclass(slots=True)
 class _Instance:
     settings: Config
-    model: SileroTTS | QwenTTS
+    model: SileroTTS | QwenTTS | F5TTS
     english_loaded: bool
     warnings: tuple[str, ...]
 
     def blocks(
-        self, text: str | AccentedText, config: Config, generation: QwenGeneration | None = None
+        self,
+        text: str | AccentedText,
+        config: Config,
+        generation: QwenGeneration | F5Generation | None = None,
+        cancel: threading.Event | None = None,
+        reference_text: str = "",
     ) -> Generator[bytes]:
         if isinstance(self.model, QwenTTS):
             assert isinstance(text, str)
-            yield from self.model.synthesize(text, generation=generation)
+            yield from self.model.synthesize(
+                text, generation=generation if isinstance(generation, QwenGeneration) else None
+            )
+        elif isinstance(self.model, F5TTS):
+            assert isinstance(text, str) and isinstance(config, F5Settings) and isinstance(generation, F5Generation)
+            yield self.model.synthesize(
+                text,
+                reference_audio=config.reference / "data.wav",
+                reference_text=reference_text,
+                generation=generation,
+                cancel=cancel,
+            )
         else:
             assert isinstance(config, Settings)
             yield from self.model.synthesize(text, ru_voice=config.ru_voice, en_voice=config.en_voice)
@@ -90,7 +107,12 @@ class Controller:
         self._accent: RussianAccent | None = None
 
     def claim(
-        self, owner: str, action: Action, settings: Config, text: str = "", generation: QwenGeneration | None = None
+        self,
+        owner: str,
+        action: Action,
+        settings: Config,
+        text: str = "",
+        generation: QwenGeneration | F5Generation | None = None,
     ) -> Attempt:
         if action not in ("load", "generate", "unload", "all"):
             raise ValueError("Неизвестное действие")
@@ -104,6 +126,8 @@ class Controller:
                 raise RuntimeError("Контроллер завершил работу")
             if self._active is not None:
                 raise RuntimeError("Другое действие уже выполняется")
+            if action == "generate" and isinstance(settings, F5Settings) and generation is None:
+                generation = F5Generation()
             attempt = Attempt(owner, action, settings, text, generation)
             self._active = attempt
             self._error = None
@@ -129,13 +153,21 @@ class Controller:
                 normalized, accented = self.prepare(
                     attempt.text,
                     normalize=config.normalize_text,
-                    accent=isinstance(config, Settings) and config.accent_text,
+                    accent=isinstance(config, (Settings, F5Settings)) and config.accent_text,
                 )
                 effective = accented.marked if accented else normalized
                 if len(effective.strip()) > config.max_chars:
                     raise _SetupError(f"После подготовки текст превышает лимит {config.max_chars} символов")
                 self._check_cancelled(attempt)
                 instance, setup_s = self._get_instance(config, attempt)
+                reference_text = ""
+                if isinstance(config, F5Settings):
+                    reading, marked = self.prepare(
+                        (config.reference / "data.lab").read_text(encoding="utf-8"),
+                        normalize=config.normalize_text,
+                        accent=config.accent_text,
+                    )
+                    reference_text = marked.marked if marked else reading
                 self._check_cancelled(attempt)
                 with self._lock:
                     self._status = "Синтез"
@@ -144,7 +176,15 @@ class Controller:
                 chunks = []
                 first_pcm_s = None
                 started = time.monotonic()
-                with closing(instance.blocks(accented or normalized, config, attempt.generation)) as stream:
+                with closing(
+                    instance.blocks(
+                        effective if isinstance(config, F5Settings) else accented or normalized,
+                        config,
+                        attempt.generation,
+                        attempt._cancelled,
+                        reference_text,
+                    )
+                ) as stream:
                     for chunk in stream:
                         if chunk:
                             if first_pcm_s is None:
@@ -290,13 +330,26 @@ class Controller:
             self._pins = {"A": None, "B": None}
 
     def _get_instance(self, settings: Config, attempt: Attempt) -> tuple[_Instance, float | None]:
-        if isinstance(settings, QwenSettings):
+        if isinstance(settings, (QwenSettings, F5Settings)):
             if not settings.reference.resolve().is_relative_to(settings.reference.parent.resolve()):
                 raise _SetupError("Референс должен находиться в reference/.")
+        if isinstance(settings, QwenSettings):
             if not settings.model_path.is_dir():
                 raise _SetupError("Укажите существующий каталог весов Qwen.")
             if not all((settings.reference / name).is_file() for name in ("data.wav", "data.lab")):
                 raise _SetupError("Проверьте data.wav и data.lab в каталоге выбранного референса.")
+        elif isinstance(settings, F5Settings):
+            if not all(
+                (
+                    settings.checkpoint.is_file(),
+                    settings.vocab.is_file(),
+                    (settings.vocos / "config.yaml").is_file(),
+                    (settings.vocos / "pytorch_model.bin").is_file(),
+                )
+            ):
+                raise _SetupError("Проверьте локальные веса F5, vocab.txt и vocoder Vocos.")
+            if not all((settings.reference / name).is_file() for name in ("data.wav", "data.lab")):
+                raise _SetupError("Проверьте data.wav и data.lab в каталоге выбранного референса F5.")
         settings = self._resolve_settings(settings)
         with self._lock:
             cached = self._instances.get(settings)
@@ -308,10 +361,10 @@ class Controller:
         english_loaded = False
         warnings: tuple[str, ...] = ()
         load = settings
-        if isinstance(settings, QwenSettings):
-            # The adapter binds the reference and decoding settings at construction.
+        if isinstance(settings, (QwenSettings, F5Settings)):
+            # Qwen and F5 are mutually exclusive VRAM residents.
             for previous in self.snapshot().loaded:
-                if isinstance(previous, QwenSettings):
+                if isinstance(previous, (QwenSettings, F5Settings)):
                     self._unload(previous)
         else:
             english_loaded = settings.english_path is not None and settings.english_path.is_file()
@@ -361,11 +414,13 @@ class Controller:
             device = f"cuda:{torch.cuda.current_device()}"
         if isinstance(settings, QwenSettings):
             return replace(settings, device=device, normalize_text=False)
+        if isinstance(settings, F5Settings):
+            return replace(settings, device=device, normalize_text=False, accent_text=False)
         return replace(
             settings, device=device, ru_voice="xenia", en_voice="en_0", normalize_text=False, accent_text=False
         )
 
-    def _construct(self, settings: Config) -> SileroTTS | QwenTTS:
+    def _construct(self, settings: Config) -> SileroTTS | QwenTTS | F5TTS:
         if isinstance(settings, QwenSettings):
             return QwenTTS(
                 settings.model_path,
@@ -376,6 +431,10 @@ class Controller:
                 chunk_size=settings.chunk_size,
                 non_streaming_mode=settings.non_streaming_mode,
                 logger=self._logger,
+            )
+        if isinstance(settings, F5Settings):
+            return F5TTS(
+                settings.checkpoint, settings.vocab, settings.vocos, device=settings.device, logger=self._logger
             )
         if settings.backend != "Silero":
             raise ValueError(f"Неизвестный движок: {settings.backend}")
@@ -475,6 +534,13 @@ class Controller:
             return "Недостаточно памяти для загрузки модели"
         if isinstance(exc, _SetupError):
             return str(exc)
+        if isinstance(attempt.settings, F5Settings):
+            if isinstance(exc, ImportError):
+                return "Для F5 установите дополнение [f5]."
+            if isinstance(exc, ValueError) and "30 seconds" in str(exc):
+                return "Сократите текст или увеличьте скорость F5: лимит 30 с вместе с референсом."
+            if isinstance(exc, (OSError, ValueError)) or "SoundFile" in type(exc).__name__:
+                return "Проверьте веса F5, Vocos, моно data.wav до 12 с и непустой data.lab (UTF-8)."
         if isinstance(attempt.settings, QwenSettings):
             if isinstance(exc, ImportError):
                 return "Не удалось импортировать зависимости Qwen. Проверьте установку дополнения [qwen] и SoX."

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.tts_gui.forms import settings, load_phrases
+from tools.tts_gui.forms import settings, f5_settings, load_phrases
 
 
 def test_help_without_site_packages() -> None:
@@ -12,6 +12,26 @@ def test_help_without_site_packages() -> None:
         [sys.executable, "-S", "-m", "tools.tts_gui", "--help"], capture_output=True, text=True, check=True
     )
     assert "--data" in process.stdout and "--port" in process.stdout
+
+
+def test_f5_settings_defaults_and_limits(tmp_path: Path) -> None:
+    config = f5_settings(tmp_path, "voice", "cuda:0", 42, 1.0, 32, 600)
+    assert config.checkpoint == tmp_path / "model/f5/rl_v2/espeech_tts_podcaster.pt"
+    assert config.normalize_text and config.accent_text
+    for values in (
+        (-1, 1.0, 32, 600),
+        (2_147_483_648, 1.0, 32, 600),
+        (42, 0.2, 32, 600),
+        (42, 1.0, 3, 600),
+        (42, 1.0, 65, 600),
+        (42, 1.0, 32, 601),
+        (float("nan"), 1.0, 32, 600),
+        (42, float("inf"), 32, 600),
+    ):
+        with pytest.raises(ValueError):
+            f5_settings(tmp_path, "voice", "cuda", *values)
+    with pytest.raises(ValueError):
+        f5_settings(tmp_path, "../voice", "cuda", 42, 1.0, 32, 600)
 
 
 def test_examples_keep_original_text(tmp_path: Path) -> None:

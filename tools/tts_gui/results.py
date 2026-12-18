@@ -14,6 +14,7 @@ from importlib.metadata import version
 import tomli_w
 
 from lumivox_ttslab import NormalizationResult, write_wav, measure_loudness, normalize_loudness
+from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 
@@ -79,7 +80,35 @@ class QwenSettings:
         return "full-text" if self.non_streaming_mode else "stepwise"
 
 
-type Config = Settings | QwenSettings
+@dataclass(frozen=True, slots=True)
+class F5Settings:
+    checkpoint: Path
+    vocab: Path
+    vocos: Path
+    reference: Path
+    device: str = "cuda"
+    warmup: bool = False
+    max_chars: int = 600
+    normalize_text: bool = True
+    accent_text: bool = True
+    backend = "F5"
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(path, Path) for path in (self.checkpoint, self.vocab, self.vocos, self.reference)):
+            raise TypeError("F5 paths must be Path instances")
+        if not re.fullmatch(r"cuda(?::[0-9]+)?", self.device):
+            raise ValueError("Устройство F5: cuda или cuda:N")
+        if (
+            not isinstance(self.warmup, bool)
+            or not isinstance(self.normalize_text, bool)
+            or not isinstance(self.accent_text, bool)
+        ):
+            raise TypeError("F5 switches must be bools")
+        if isinstance(self.max_chars, bool) or not isinstance(self.max_chars, int) or not 1 <= self.max_chars <= 600:
+            raise ValueError("Лимит F5 — от 1 до 600 символов")
+
+
+type Config = Settings | QwenSettings | F5Settings
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,7 +125,7 @@ class Result:
     english_loaded: bool
     warnings: tuple[str, ...] = ()
     stem: str = field(default_factory=lambda: f"tts-{time.time_ns()}-{uuid.uuid4().hex[:8]}")
-    generation: QwenGeneration | None = None
+    generation: QwenGeneration | F5Generation | None = None
     normalized_text: str | None = None
     accented_text: str | None = None
 
@@ -137,7 +166,7 @@ def metadata(result: Result) -> bytes:
         "backend": result.settings.backend,
         "text_preparation": {
             "normalize": result.settings.normalize_text,
-            "accent": result.settings.accent_text if isinstance(result.settings, Settings) else False,
+            "accent": result.settings.accent_text if isinstance(result.settings, (Settings, F5Settings)) else False,
             **({"normalized": result.normalized_text} if result.normalized_text is not None else {}),
             **({"accented": result.accented_text} if result.accented_text is not None else {}),
         },
@@ -158,7 +187,7 @@ def metadata(result: Result) -> bytes:
     config = result.settings
     if isinstance(config, QwenSettings):
         document["model"] = {"reference": config.reference.name, "language": "Russian"}
-        if result.generation is not None:
+        if isinstance(result.generation, QwenGeneration):
             document["generation"] = {
                 "seed": result.generation.seed,
                 "temperature": result.generation.temperature,
@@ -170,6 +199,19 @@ def metadata(result: Result) -> bytes:
         document["settings"].update(
             model_path=str(config.model_path), chunk_size=config.chunk_size, conditioning=config.conditioning
         )
+    elif isinstance(config, F5Settings):
+        document["model"] = {
+            "checkpoint": str(config.checkpoint),
+            "vocab": str(config.vocab),
+            "vocos": str(config.vocos),
+            "reference": config.reference.name,
+        }
+        if isinstance(result.generation, F5Generation):
+            document["generation"] = {
+                "seed": result.generation.seed,
+                "speed": result.generation.speed,
+                "steps": result.generation.steps,
+            }
     else:
         document["english_loaded"] = result.english_loaded
         document["settings"]["ru_path"] = str(config.ru_path)
