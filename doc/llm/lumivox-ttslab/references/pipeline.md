@@ -6,6 +6,21 @@ from the existing `F5TTS.synthesize` and `SileroTTS.synthesize` calls. Importing
 `lumivox_ttslab` does not import model runtimes. Pipeline construction loads and
 warms the chosen backend; there is no flush or separate warmup call.
 
+With `SpeechPipeline.silero(..., windowed=True)`, a Russian segment can yield
+multiple PCM blocks with identical `start`, `end` and `reading`. Play every block
+in order; count the text once when `audio.is_final` is true. This ends a segment,
+not the stream. `max_pending_audio` counts blocks; speculative credit covers the
+entire first segment. Text boundaries do not change. Earlier PCM can cost more
+compute and is not bit-identical. English and mixed segments stay whole.
+Use `voice_converter=voice` with a built-in `RVCVoice` for windowed conversion.
+Short segments may yield a single block. Generic converters require whole segments;
+combining them with `windowed=True` raises `ValueError`. By default every `Audio`
+ends its segment (`is_final=True`).
+
+In both modes, if no suitable punctuation occurs in 192 characters, Silero
+prefers a safe space before и, а, но or или in the second half of that window.
+Otherwise it uses the usual space fallback. This is not a syntax guarantee.
+
 For consecutive plain Russian statements ending in periods, Silero can condition
 pronunciation on the previous prepared segment in this stream. No extra text wait
 or repeated audio. `Audio.reading` and source offsets cover only the new segment.
@@ -13,7 +28,7 @@ Questions, mixed scripts, ambiguous joins and pairs over 600 prepared characters
 including the separator use independent synthesis. `rvc_context=False` disables
 only RVC context, not this text context. Low-level Silero calls remain independent.
 
-Pass an optional [RVC voice](rvc.md) as `voice_converter=` to `SpeechPipeline.silero()` only. The pipeline borrows it and converts each complete segment to 24 kHz before delivery. Native `RVCVoice` instances use generated context automatically by default; set `rvc_context=False` to disable it, or `True` to enable it explicitly. Generic converters are unchanged. No fallback on conversion error.
+Pass an optional [RVC voice](rvc.md) as `voice_converter=` to `SpeechPipeline.silero()` only. The pipeline borrows it and by default converts each complete segment to 24 kHz before delivery. Native `RVCVoice` instances use generated context automatically by default; set `rvc_context=False` to disable it, or `True` to enable it explicitly. Generic converters are unchanged. No fallback on conversion error.
 
 Run the F5 example from the data root with the prepared model and reference files.
 
@@ -45,7 +60,7 @@ generation=F5Generation(), max_pending_chars=4096, max_pending_audio=2)` and
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
 ru_voice="xenia", en_voice="en_0", pronunciation=None, accent_path=None,
 accent=None, max_pending_chars=4096, max_pending_audio=2,
-voice_converter=None, rvc_context=True)` accept `str | Path`. Omitted pronunciation
+voice_converter=None, rvc_context=True, windowed=False)` accept `str | Path`. Omitted pronunciation
 uses the backend recommendation. For F5, an accent path or shared `RussianAccent`
 is required for `stress="auto"` or `"ruaccent"`; for Silero it is required only
 for `"ruaccent"`. `accent_path` and `accent` cannot both be set.
@@ -61,14 +76,14 @@ accepts arbitrary fragments; preparation waits for sufficient right context.
 `end_input()` marks EOF; empty or whitespace-only input is normal EOF.
 `commit()` releases speculative generation, and `cancel()` cancels the stream.
 Both are idempotent and safe from any thread; neither waits for a blocked writer
-or inference. Iterate the stream for `Audio` values with complete mono S16LE
+or inference. Iterate the stream for `Audio` values with mono S16LE
 `pcm`, `sample_rate`, and half-open `start`/`end` offsets into the original
 Python string, including whitespace. These are segment offsets, not word times.
 
 There is one synthesis slot. A second stream raises `BusyError` until prior
 generation ends or is cancelled, regardless of unread PCM. The blocking
 single-writer input queue is bounded by `max_pending_chars` (minimum 64); output
-is bounded by `max_pending_audio` segments (minimum 1). There is one blocking
+is bounded by `max_pending_audio` blocks (minimum 1). There is one blocking
 reader. `wait_drained()` waits for physical worker completion, not PCM
 consumption. Iteration cancellation raises `concurrent.futures.CancelledError`.
 `pipe.close()` cancels the active stream and joins its worker. Use a context

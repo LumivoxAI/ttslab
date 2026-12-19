@@ -67,6 +67,53 @@ def test_live_conversion_and_borrowed_voice() -> None:
 
 
 @pytest.mark.model
+def test_windowed_rvc_has_one_tail_and_no_cumulative_frame_loss() -> None:
+    path = DATA / "model/silero/v5_6_ru.pt"
+    first = (
+        "Открой настройки приложения на телефоне и выбери раздел управления домашними устройствами "
+        "в нижней части главного экрана"
+    )
+    text = first + " и проверь подключение всех беспроводных датчиков движения на втором этаже загородного дома."
+    with RVC(DATA / "model/rvc") as rvc, rvc.create("masha") as voice:
+        with SpeechPipeline.silero(path, voice_converter=voice) as control:
+            stream = control.stream()
+            stream.push_text(text)
+            stream.end_input()
+            a, b = stream
+            assert a.end == b.start == len(first)
+        with SpeechPipeline.silero(path, voice_converter=voice, windowed=True, max_pending_audio=1) as pipe:
+            stream = pipe.stream(speculative=True)
+            for char in text:
+                stream.push_text(char)
+            stream.end_input()
+            for ref in (a, b):
+                blocks = []
+                while True:
+                    block = next(stream)
+                    assert (block.start, block.end, block.sample_rate) == (ref.start, ref.end, 24000)
+                    blocks.append(block.pcm)
+                    if block.is_final:
+                        break
+                assert len(blocks) > 1 and sum(map(len, blocks)) == len(ref.pcm)
+                assert max(array("h", blocks[0])) > 500
+                stream.commit()
+            assert not list(stream)
+            old = pipe.stream()
+            old.push_text(text)
+            old.end_input()
+            assert not next(old).is_final
+            old.cancel()
+            new = pipe.stream()
+            new.push_text("Да.")
+            new.end_input()
+            old.wait_drained()
+            with pytest.raises(CancelledError):
+                next(old)
+            (short,) = new
+            assert short.is_final and short.end == 3 and short.pcm
+
+
+@pytest.mark.model
 def test_context_does_not_change_borrowed_voice_or_publish_setup_audio() -> None:
     import numpy as np
 

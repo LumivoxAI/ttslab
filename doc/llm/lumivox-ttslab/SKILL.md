@@ -12,7 +12,7 @@ transcripts, derived voice data and synthesized audio local and out of releases.
 
 ## Choose by input and output
 
-- **Text arrives in fragments:** [SpeechPipeline](references/pipeline.md) handles bounded input, speculative generation, cancellation and source offsets. Read the selected backend guide for its files. Silero requires normalization; F5 also requires RUAccent and a reference. Use the preparation guide for setup.
+- **Text arrives in fragments:** [SpeechPipeline](references/pipeline.md) handles bounded input, speculative generation, cancellation and source offsets. Read the selected backend guide for its files. Silero requires normalization; F5 also requires RUAccent and a reference. Use the preparation guide for setup. Russian Silero supports `windowed=True` with or without a built-in RVC voice; read every block and use `Audio.is_final` for segment boundaries.
 - **Complete text, Russian or mixed Russian/English:** [Silero](references/silero.md) runs on CPU or CUDA. Each chunk is a complete language run, not streaming within a run.
 - **Complete Russian phrase with a voice reference:** [F5](references/f5.md) returns the whole phrase on CUDA. For optional preprocessing of target and transcript use the preparation guide.
 - **Complete Russian text, incremental PCM:** [Qwen3-TTS](references/qwen.md) streams blocks on a BF16-capable NVIDIA GPU. Use this guide for reference setup, cancellation and reproducible generation.

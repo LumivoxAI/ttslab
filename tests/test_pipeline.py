@@ -7,6 +7,7 @@ import pytest
 from lumivox_ttslab import Audio, Reading, BusyError, InputTooLong, SpeechPipeline, SynthesisError, UnsupportedText
 from lumivox_ttslab.rvc import ConvertedAudio
 from lumivox_ttslab.pipeline import _ConvertedRenderer
+from lumivox_ttslab._segments import boundary
 
 
 class Probe:
@@ -251,6 +252,25 @@ def test_voice_converter_failure_is_not_fallen_back() -> None:
         with pytest.raises(SynthesisError) as failure:
             collect(pipe, "Раз.")
         assert isinstance(failure.value.__cause__, ValueError)
+
+
+def test_clause_cut_preserves_units_and_punctuation_priority() -> None:
+    prefix = "слово " * 18
+    text = prefix + "и проверь подключение всех беспроводных датчиков движения на втором этаже загородного дома."
+    assert boundary(text[:191], False, "", prefer_clause=True) is None
+    assert boundary(text[:192], False, "", prefer_clause=True) == len(prefix.rstrip())
+    assert boundary(text, True, "", prefer_clause=True) == len(prefix.rstrip())
+    assert boundary(text, True, "") == text.rindex(" ", 0, 192)
+    for suffix in ("21 и ещё ", "ул. И Ленина ", "илиада "):
+        t = prefix + suffix + "слово " * 20
+        assert boundary(t, False, "", prefer_clause=True) == boundary(t, False, "")
+    comma = prefix + "и проверь, потом " + "слово " * 20
+    assert boundary(comma, False, "", prefer_clause=True) == comma.index(",") + 1
+
+
+def test_generic_converter_requires_whole_segments() -> None:
+    with pytest.raises(ValueError, match="RVCVoice"):
+        SpeechPipeline.silero("ru", windowed=True, voice_converter=Converter())
 
 
 def test_no_punctuation_and_bounded_indivisible_input() -> None:

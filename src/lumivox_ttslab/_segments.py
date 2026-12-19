@@ -9,6 +9,7 @@ from .pronunciation import Reading
 
 _BREAK = re.compile(r"""([.!?…,:;]+)[»”"')\]]*\s+(?=\S)""")
 _SPACE = re.compile(r"(?<=\S)\s+(?=\S)")
+_CONJUNCTION = re.compile(r"\s+(?:и|а|но|или)\s+\S", re.I)
 _INITIAL = re.compile(r"(?:^|\s)(?:[A-ZА-ЯЁ]|[А-Яа-яЁё]\.[А-Яа-яЁё])$")
 _ABBREVIATION = re.compile(r"\b(?:ул|д|кв|стр|им|тов|проф|рис|см|г-н|dr|mr|mrs|ms)$", re.I)
 
@@ -35,7 +36,7 @@ def _cuts(text: str) -> list[int]:
     return cuts
 
 
-def boundary(text: str, eof: bool, full: str) -> int | None:
+def boundary(text: str, eof: bool, full: str, *, prefer_clause: bool = False) -> int | None:
     # Only inspect a fixed prefix even if a large push arrived all at once.
     window = text[:192]
     for match in _BREAK.finditer(window):
@@ -48,6 +49,12 @@ def boundary(text: str, eof: bool, full: str) -> int | None:
     if len(window) == 192 or full:
         cuts = _cuts(window)
         if cuts:
+            if prefer_clause and len(window) == 192:
+                for cut in reversed(cuts):
+                    if cut < 96:
+                        break
+                    if _CONJUNCTION.match(window, cut):
+                        return cut
             return cuts[-1]
         if len(text) > len(window) and (cuts := _cuts(text)):
             return cuts[0]

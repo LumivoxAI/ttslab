@@ -138,7 +138,7 @@ consistently by the adapter.
 
 Install `uv add '/path/to/ttslab[rvc]'` for CUDA, adding `rvc-index` only for FAISS retrieval. [Artifact setup and runnable examples](../llm/lumivox-ttslab/references/rvc.md) cover `contentvec/`, `rmvpe/rmvpe.pt` and `voices/<id>/model.pth` under `model/rvc/` (v2 F0 HiFi-GAN, 40 or 48 kHz). Optional files: `voice.toml` with `name` and `model.index`. Use only trusted artifacts.
 
-Use `rvc.voices()` on an open `RVC(root)`, then `voice = rvc.create("masha")` to load and warm a voice. `voice.convert(pcm, sample_rate=24000)` takes a complete mono S16LE clip of at least 50 ms and returns `.pcm` and `.sample_rate` at the native rate unless `output_sample_rate` is set. `voice.prepare_context(pcm, sample_rate=24000)` requires at least 8 seconds of complete mono S16LE PCM, filters it and uses its first 8 seconds on the same GPU. Pass the resulting in-memory context as `context=` to `convert()`; it can be reused with native target voices and is not saved or included in output. Only `SpeechPipeline.silero()` accepts `voice_converter=voice` for per-segment conversion before delivery at 24 kHz. Native RVC voices automatically use generated context there by default (`rvc_context=True`); set `False` to disable. The Russian voice configured on the pipeline generates context for all segments, including English; only Russian xenia has listening evidence. Generic converters are unchanged. Close the pipeline before the voice and engine. Conversion failure never falls back to the source voice.
+Use `rvc.voices()` on an open `RVC(root)`, then `voice = rvc.create("masha")` to load and warm a voice. `voice.convert(pcm, sample_rate=24000)` takes a complete mono S16LE clip of at least 50 ms and returns `.pcm` and `.sample_rate` at the native rate unless `output_sample_rate` is set. `voice.prepare_context(pcm, sample_rate=24000)` requires at least 8 seconds of complete mono S16LE PCM, filters it and uses its first 8 seconds on the same GPU. Pass the resulting in-memory context as `context=` to `convert()`; it can be reused with native target voices and is not saved or included in output. Only `SpeechPipeline.silero()` accepts `voice_converter=voice` for conversion before delivery (whole segments by default) at 24 kHz. Native RVC voices automatically use generated context there by default (`rvc_context=True`); set `False` to disable. The Russian voice configured on the pipeline generates context for all segments, including English; only Russian xenia has listening evidence. Generic converters are unchanged. Close the pipeline before the voice and engine. Conversion failure never falls back to the source voice.
 
 ## Stream speech from incremental text
 
@@ -154,6 +154,21 @@ This API is distinct from `F5TTS.synthesize` (complete-phrase PCM) and
 `SileroTTS.synthesize` (low-level chunks). It does not import model runtimes at
 package import time. Construction loads and warms the selected backend; there is
 no separate flush or warmup operation. Models and references remain local.
+
+With `SpeechPipeline.silero(..., windowed=True)`, a Russian segment can yield
+multiple PCM blocks with identical `start`, `end` and `reading`. Play every block
+in order; count the text once when `audio.is_final` is true. This ends a segment,
+not the stream. `max_pending_audio` counts blocks; speculative credit covers the
+entire first segment. Text boundaries do not change. Earlier PCM can cost more
+compute and is not bit-identical. English and mixed segments stay whole.
+Use `voice_converter=voice` with a built-in `RVCVoice` for windowed conversion.
+Short segments may yield a single block. Generic converters require whole segments;
+combining them with `windowed=True` raises `ValueError`. By default every `Audio`
+ends its segment (`is_final=True`).
+
+In both modes, if no suitable punctuation occurs in 192 characters, Silero
+prefers a safe space before и, а, но or или in the second half of that window.
+Otherwise it uses the usual space fallback. This is not a syntax guarantee.
 
 For adjacent plain Russian statements ending in periods, `SpeechPipeline.silero()`
 can use the previous prepared segment for pronunciation without waiting for more
@@ -190,7 +205,7 @@ generation=F5Generation(), max_pending_chars=4096, max_pending_audio=2)` and
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
 ru_voice="xenia", en_voice="en_0", pronunciation=None, accent_path=None,
 accent=None, max_pending_chars=4096, max_pending_audio=2,
-voice_converter=None, rvc_context=True)` accept `str` or `Path`. `rvc_context` applies only to native RVC voices: it generates and reuses ContentVec context for the Silero segments, using the configured Russian voice for context even on English segments. Set `False` to disable; generic converters are unchanged. Use `[f5,normalize,accent]` or
+voice_converter=None, rvc_context=True, windowed=False)` accept `str` or `Path`. `rvc_context` applies only to native RVC voices: it generates and reuses ContentVec context for the Silero segments, using the configured Russian voice for context even on English segments. Set `False` to disable; generic converters are unchanged. Use `[f5,normalize,accent]` or
 `[silero,normalize]` respectively. `pipe.sample_rate` is read-only.
 `pipe.stream(speculative=False)` creates a single active stream. `push_text(str)`
 accepts arbitrary fragments (including whitespace); right context is preserved

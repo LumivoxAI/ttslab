@@ -68,6 +68,8 @@ for executable setup, backpressure, cancellation and language limitations; these
 APIs do not replace the existing low-level F5 and Silero calls.
 Silero may use the preceding Russian statement in the same stream to guide
 pronunciation. This text context is independent of RVC voice conversion.
+For Russian Silero with or without a built-in RVC voice, set `windowed=True` to receive PCM blocks within a
+segment. Consume each block; `Audio.is_final` marks the last one per segment.
 
 Use `[rvc]` for [CUDA voice conversion](doc/en/index.md#rvc-voice-conversion) of complete recordings or pass a loaded voice as `voice_converter=` to `SpeechPipeline.silero()`. Native RVC voices automatically reuse generated ContentVec context in Silero pipelines by default; `rvc_context=False` disables it. Standalone `prepare_context()` is also available for complete mono S16LE inputs of at least 8 seconds, and a prepared context can be reused across native target voices. `[rvc-index]` adds optional FAISS retrieval. The adapted inference code includes [Applio MIT terms](LICENSE-Applio).
 

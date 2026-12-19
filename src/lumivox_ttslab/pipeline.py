@@ -7,7 +7,7 @@ from functools import partial
 from threading import Event, Thread, Condition
 from collections import deque
 from dataclasses import dataclass
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import CancelledError
 
 from .f5 import F5Generation
@@ -20,13 +20,14 @@ from .pronunciation import Reading, RussianPronunciation
 
 @dataclass(frozen=True, slots=True)
 class Audio:
-    """One mono S16LE segment covering original Python string indices [start, end)."""
+    """Mono S16LE block. All blocks of a segment share its original [start, end) span."""
 
     pcm: bytes
     sample_rate: int
     start: int
     end: int
     reading: Reading | None = None
+    is_final: bool = True
 
 
 class SpeechStream(Iterator[Audio]):
@@ -131,7 +132,7 @@ class SpeechStream(Iterator[Audio]):
                     self._changed.wait()
                     continue
                 eof, full = self._eof, self._overflow
-            end = boundary(text, eof, full)
+            end = boundary(text, eof, full, prefer_clause=self._pipe._prefer_clause)
             if end is None:
                 with self._changed:
                     if self._text is text and not (self._eof or self._overflow or self._cancel.is_set()):
@@ -143,13 +144,18 @@ class SpeechStream(Iterator[Audio]):
                 self._text = self._text[end:]
                 self._overflow = ""
                 self._changed.notify_all()
-            pcm = renderer.render(prepared, self._cancel)
             offset += end
-            with self._changed:
-                self._check()
-                self._audio.append(Audio(pcm, renderer.sample_rate, start, offset, prepared))
-                start = offset
-                self._changed.notify_all()
+            blocks = self._pipe._blocks
+            output = blocks(prepared, self._cancel) if blocks else ((renderer.render(prepared, self._cancel), True),)
+            for pcm, final in output:
+                with self._changed:
+                    self._check()
+                    self._audio.append(Audio(pcm, renderer.sample_rate, start, offset, prepared, final))
+                    self._changed.notify_all()
+                    while not final and len(self._audio) >= self._pipe._clips:
+                        self._changed.wait()
+                        self._check()
+            start = offset
 
 
 class _ConvertedRenderer:
@@ -199,6 +205,8 @@ class SpeechPipeline:
         self._sample_rate = renderer.sample_rate
         self._chars = max_pending_chars
         self._clips = max_pending_audio
+        self._prefer_clause = False
+        self._blocks: Callable[[Reading, Event], Iterator[tuple[bytes, bool]]] | None = None
         self._changed = Condition()
         self._active: SpeechStream | None = None
         self._running: SpeechStream | None = None
@@ -259,10 +267,13 @@ class SpeechPipeline:
         max_pending_audio: int = 2,
         voice_converter: VoiceConverter | None = None,
         rvc_context: bool = True,
+        windowed: bool = False,
     ) -> Self:
         """Prepare source speech at setup for native RVC voices unless rvc_context is disabled."""
         from ._silero_renderer import SileroRenderer
 
+        if windowed and voice_converter is not None and not isinstance(voice_converter, RVCVoice):
+            raise ValueError("Windowed conversion requires a native RVCVoice")
         source = SileroRenderer(
             ru_path,
             english_path=english_path,
@@ -274,16 +285,28 @@ class SpeechPipeline:
             accent=accent,
         )
         renderer: Renderer = source
-        if voice_converter is not None:
-            context = None
-            if rvc_context and isinstance(voice_converter, RVCVoice):
-                try:
+        context = None
+        try:
+            if windowed:
+                source.warm_windows()
+            if voice_converter is not None:
+                if rvc_context and isinstance(voice_converter, RVCVoice):
                     context = voice_converter.prepare_context(source.context_pcm(), sample_rate=source.sample_rate)
-                except BaseException:
-                    source.close()
-                    raise
-            renderer = _ConvertedRenderer(source, voice_converter, context)
-        return cls(renderer, max_pending_chars=max_pending_chars, max_pending_audio=max_pending_audio)
+                if not windowed:
+                    renderer = _ConvertedRenderer(source, voice_converter, context)
+        except BaseException:
+            source.close()
+            raise
+        pipe = cls(renderer, max_pending_chars=max_pending_chars, max_pending_audio=max_pending_audio)
+        pipe._prefer_clause = True
+        if windowed:
+            if isinstance(voice_converter, RVCVoice):
+                from ._rvc_windows import converted_blocks
+
+                pipe._blocks = partial(converted_blocks, source, voice_converter, context)
+            else:
+                pipe._blocks = source.blocks
+        return pipe
 
     def stream(self, *, speculative: bool = False) -> SpeechStream:
         with self._changed:
@@ -333,6 +356,7 @@ class SpeechPipeline:
                 self._active.cancel()
             self._changed.notify_all()
         self._worker.join()
+        self._blocks = None
 
     def __enter__(self) -> Self:
         return self

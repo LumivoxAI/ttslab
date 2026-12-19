@@ -27,6 +27,7 @@ EN_VOICES: Final = tuple(f"en_{i}" for i in range(118))
 _WORD = re.compile(r"[a-zA-Z]+|(?:\+(?=[аеёиоуыэюяАЕЁИОУЫЭЮЯ]))?[а-яА-ЯёЁ]+")
 _DIGITS = "ноль один два три четыре пять шесть семь восемь девять".split()
 _UNSUPPORTED = "Не могу озвучить этот фрагмент."
+_WARMUP = ("Я готов открыть замок.", "Готово.", "Открыть замок?")
 
 
 def _context_pcm(render: Callable[[str], bytes]) -> bytes:
@@ -146,7 +147,7 @@ class SileroTTS:
             if warmup:
                 # TorchScript profiles and optimizes on successive calls. Exercise
                 # homographs as well as a plain statement before the first turn.
-                for text in ("Я готов открыть замок.", "Готово.", "Открыть замок?"):
+                for text in _WARMUP:
                     self._render("xenia", text, 60 * self.sample_rate)
                 if self._english is not None:
                     for text in ("Hello.", "All done.", "How can I help?"):
@@ -188,6 +189,31 @@ class SileroTTS:
                 speaker, text, 60 * self.sample_rate, prepared=not self._pronunciation.native, left=left
             )
 
+    def _windows(self, speaker: str, left: str, text: str) -> Iterator[tuple[bytes, bool]]:
+        import torch
+
+        # Private pipeline worker only. Restore the package before any queue wait.
+        with torch.inference_mode(), torch.jit.optimized_execution(False) if self._cuda else nullcontext():
+            with self._lock:
+                if self._suffix is None:
+                    self._suffix = SuffixModel(self._russian.packages[0])  # type: ignore[union-attr]
+                options = self._options(not self._pronunciation.native)
+                try:
+                    blocks = self._suffix.render(
+                        left, text, windowed=True, speaker=speaker, sample_rate=self.sample_rate, **options
+                    )
+                except Unaligned:
+                    blocks = self._suffix.render(
+                        "", text, windowed=True, speaker=speaker, sample_rate=self.sample_rate, **options
+                    )
+            yield from blocks
+
+    @staticmethod
+    def _options(prepared: bool) -> dict[str, bool]:
+        if prepared:
+            return dict(put_accent=False, put_yo=False, put_stress_homo=False, put_yo_homo=False)
+        return {}
+
     def _render(
         self,
         speaker: str,
@@ -216,9 +242,7 @@ class SileroTTS:
         # CUDA JIT specialization fails on complex tensors (pytorch/pytorch#156814).
         # The executor flag is thread-local and restored on exit.
         with torch.inference_mode(), torch.jit.optimized_execution(False) if self._cuda else nullcontext():
-            options = {}
-            if prepared:
-                options = dict(put_accent=False, put_yo=False, put_stress_homo=False, put_yo_homo=False)
+            options = self._options(prepared)
             if left:
                 if self._suffix is None:
                     self._suffix = SuffixModel(model.packages[0])  # type: ignore[attr-defined]

@@ -1,9 +1,10 @@
 from array import array
 from pathlib import Path
+from concurrent.futures import CancelledError
 
 import pytest
 
-from lumivox_ttslab import Audio, SpeechPipeline
+from lumivox_ttslab import Audio, BusyError, SpeechPipeline
 from lumivox_ttslab.silero import SileroTTS
 
 DATA = Path(__file__).resolve().parents[2] / "data" / "model" / "silero"
@@ -53,6 +54,64 @@ def test_pipeline_preserves_context_without_replaying_the_clause() -> None:
     # Pinned xenia plan: 153 frames through the period, excluding the separator space.
     expected = np.frombuffer(combined, "<i2", offset=153 * 300 * 2)
     np.testing.assert_allclose(np.frombuffer(last.pcm, "<i2"), expected, atol=8, rtol=0)
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_windowed_timeline_and_segment_credit(device: str) -> None:
+    import numpy as np
+    import torch
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    text = "Я в ней как рыба в пустыне. Если уж припирать к стенке, то ближе всего мне экзистенциализм. Да? Hello!"
+    with SpeechPipeline.silero(RU_MODEL, english_path=EN_MODEL, device=device) as control:
+        source = control.stream()
+        source.push_text(text)
+        source.end_input()
+        segments = list(source)
+    with SpeechPipeline.silero(
+        RU_MODEL, english_path=EN_MODEL, device=device, windowed=True, max_pending_audio=1
+    ) as pipe:
+        stream = pipe.stream(speculative=True)
+        for char in text:
+            stream.push_text(char)
+        stream.end_input()
+        for index, segment in enumerate(segments):
+            parts = []
+            while True:
+                block = next(stream)
+                assert (block.start, block.end, block.reading) == (segment.start, segment.end, segment.reading)
+                assert block.sample_rate == 24000 and block.pcm
+                parts.append(block.pcm)
+                if block.is_final:
+                    break
+            if index == 0:
+                assert len(parts) > 1
+                with pytest.raises(BusyError):
+                    pipe.stream()
+                stream.commit()
+            actual = np.frombuffer(b"".join(parts), "<i2").astype(int)
+            expected = np.frombuffer(segment.pcm, "<i2").astype(int)
+            assert actual.shape == expected.shape
+            if device == "cpu":
+                np.testing.assert_allclose(actual, expected, atol=8, rtol=0)
+            else:
+                # CUDA convolution kernels depend on window shape. Require at least 50 dB SNR.
+                assert np.sum((actual - expected) ** 2) * 100_000 < np.sum(expected**2)
+        assert not list(stream)
+        stream.wait_drained()
+        old = pipe.stream()
+        old.push_text(text)
+        old.end_input()
+        assert not next(old).is_final
+        old.cancel()
+        new = pipe.stream()
+        new.push_text("Да?")
+        new.end_input()
+        old.wait_drained()
+        with pytest.raises(CancelledError):
+            next(old)
+        assert sum(len(a.pcm) for a in new) == len(segments[-2].pcm)
 
 
 def test_bilingual_speech() -> None:

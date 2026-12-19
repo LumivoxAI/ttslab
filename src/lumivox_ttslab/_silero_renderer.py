@@ -3,10 +3,11 @@
 import re
 from pathlib import Path
 from threading import Event
+from collections.abc import Iterator
 from concurrent.futures import CancelledError
 
 from .accent import RussianAccent
-from .silero import EN_VOICES, RU_VOICES, SileroTTS, _phrases
+from .silero import _WARMUP, EN_VOICES, RU_VOICES, SileroTTS, _phrases
 from ._speech import Attempt, InputTooLong, UnsupportedText
 from .normalization import RussianNormalizer
 from .pronunciation import Reading, RussianPronunciation
@@ -49,6 +50,12 @@ class SileroRenderer:
             accent=accent,
         )
 
+    def warm_windows(self) -> None:
+        # The split JIT graph profiles independently of the stock waveform graph.
+        for text in _WARMUP:
+            for _ in self._model._windows(self._ru_voice, "", text):
+                pass
+
     def context_pcm(self) -> bytes:
         return self._model._context_pcm(self._ru_voice)
 
@@ -69,15 +76,27 @@ class SileroRenderer:
                 raise UnsupportedText("No speakable Russian words")
         return reading
 
-    def render(self, prepared: Reading, cancel: Event) -> bytes:
+    def _left(self, text: str, cancel: Event) -> str:
         if cancel.is_set():
             raise CancelledError
         if isinstance(cancel, Attempt):
             left = cancel.clause
-            text = prepared.text
             cancel.clause = text if statement(text) else ""
             if left and cancel.clause and len(left) + 1 + len(text) <= self._model._max_chars:
-                return self._model._continuation(self._ru_voice, left, text)
+                return left
+        return ""
+
+    def blocks(self, prepared: Reading, cancel: Event) -> Iterator[tuple[bytes, bool]]:
+        if re.search("[a-zA-Z]", prepared.text):
+            yield self.render(prepared, cancel), True
+            return
+        left = self._left(prepared.text, cancel)
+        yield from self._model._windows(self._ru_voice, left, prepared.text)
+
+    def render(self, prepared: Reading, cancel: Event) -> bytes:
+        left = self._left(prepared.text, cancel)
+        if left:
+            return self._model._continuation(self._ru_voice, left, prepared.text)
         runs = self._model.synthesize(prepared, ru_voice=self._ru_voice, en_voice=self._en_voice)
         parts: list[bytes] = []
         while not cancel.is_set():
