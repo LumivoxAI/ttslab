@@ -13,7 +13,7 @@ from concurrent.futures import CancelledError
 from .f5 import F5Generation
 from .rvc import RVCVoice, RVCContext
 from .accent import RussianAccent
-from ._speech import Renderer, BusyError, SynthesisError, VoiceConverter
+from ._speech import Attempt, Renderer, BusyError, SynthesisError, VoiceConverter
 from ._segments import boundary, prepare_segment
 from .pronunciation import Reading, RussianPronunciation
 
@@ -35,7 +35,7 @@ class SpeechStream(Iterator[Audio]):
     def __init__(self, pipe: "SpeechPipeline", speculative: bool) -> None:
         self._pipe = pipe
         self._changed = pipe._changed
-        self._cancel = Event()
+        self._cancel = Attempt()
         self._drained = Event()
         self._committed = not speculative
         self._eof = False
@@ -313,6 +313,8 @@ class SpeechPipeline:
                 except Exception as exc:
                     error = SynthesisError("Speech synthesis failed")
                     error.__cause__ = exc
+                finally:
+                    stream._cancel.clause = ""
                 with self._changed:
                     if self._active is stream:
                         stream._error = error

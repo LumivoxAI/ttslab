@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from lumivox_ttslab import Audio, SpeechPipeline
 from lumivox_ttslab.silero import SileroTTS
 
 DATA = Path(__file__).resolve().parents[2] / "data" / "model" / "silero"
@@ -16,6 +17,42 @@ def _check_audio(tts: SileroTTS, text: str, runs: int = 1) -> None:
     assert len(chunks) == runs
     for chunk in chunks:
         assert max(array("h", chunk)) > 500
+
+
+def test_pipeline_preserves_context_without_replaying_the_clause() -> None:
+    import numpy as np
+
+    prefix = "Ох, философия — это точно не моя стихия, "
+    left = "я в ней как рыба в пустыне."
+    target = "Если уж припирать к стенке, то ближе всего мне экзистенциализм."
+    with SpeechPipeline.silero(RU_MODEL, english_path=EN_MODEL) as pipe:
+
+        def render(text: str) -> list[Audio]:
+            stream = pipe.stream()
+            stream.push_text(text)
+            stream.end_input()
+            return list(stream)
+
+        first, second, last = render(prefix + left + " " + target)
+        assert (first.end, second.end, last.start, last.end) == (40, 68, 68, 132)
+        assert last.reading and last.reading.text == target
+        (alone,) = render(target)
+        assert last.pcm != alone.pcm
+        for before, after in [(left, "Ты готова?"), ("Hello, мир.", target)]:
+            _, tail = render(before + " " + after)
+            assert tail.pcm == render(after)[0].pcm
+        old = pipe.stream(speculative=True)
+        old.push_text(left + " " + target)
+        old.end_input()
+        next(old)
+        old.cancel()
+        assert render(target) == [alone]
+
+    with SileroTTS(RU_MODEL) as tts:
+        (combined,) = tts.synthesize(left + " " + target)
+    # Pinned xenia plan: 153 frames through the period, excluding the separator space.
+    expected = np.frombuffer(combined, "<i2", offset=153 * 300 * 2)
+    np.testing.assert_allclose(np.frombuffer(last.pcm, "<i2"), expected, atol=8, rtol=0)
 
 
 def test_bilingual_speech() -> None:

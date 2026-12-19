@@ -15,6 +15,7 @@ from lumivox_core.logger import Logger
 from .accent import AccentedText, RussianAccent
 from .normalization import NormalizedText
 from .pronunciation import Reading, Pronunciation, RussianPronunciation
+from ._silero_context import Unaligned, SuffixModel
 
 if TYPE_CHECKING:
     import torch
@@ -123,6 +124,7 @@ class SileroTTS:
         self._max_chars = max_chars
         self._cuda = device != "cpu"
         self._lock = Lock()
+        self._suffix: SuffixModel | None = None
         self._russian: _Voice | None = None
         self._english: _Voice | None = None
         ready = False
@@ -171,6 +173,7 @@ class SileroTTS:
             self._pronunciation.close()
             if self._russian is None:
                 return
+            self._suffix = None
             self._russian = self._english = None
             # PackageImporter modules form cycles. Do not flush other users' CUDA cache.
             gc.collect()
@@ -179,8 +182,21 @@ class SileroTTS:
         with self._lock:
             return _context_pcm(lambda text: self._render(ru_voice, text, 60 * self.sample_rate))
 
+    def _continuation(self, speaker: str, left: str, text: str) -> bytes:
+        with self._lock:
+            return self._render(
+                speaker, text, 60 * self.sample_rate, prepared=not self._pronunciation.native, left=left
+            )
+
     def _render(
-        self, speaker: str, text: str, remaining: int, *, ru_voice: str = "xenia", prepared: bool = False
+        self,
+        speaker: str,
+        text: str,
+        remaining: int,
+        *,
+        ru_voice: str = "xenia",
+        prepared: bool = False,
+        left: str = "",
     ) -> bytes:
         import torch
 
@@ -200,18 +216,18 @@ class SileroTTS:
         # CUDA JIT specialization fails on complex tensors (pytorch/pytorch#156814).
         # The executor flag is thread-local and restored on exit.
         with torch.inference_mode(), torch.jit.optimized_execution(False) if self._cuda else nullcontext():
+            options = {}
             if prepared:
-                audio = model.apply_tts(
-                    text=text,
-                    speaker=speaker,
-                    sample_rate=self.sample_rate,
-                    put_accent=False,
-                    put_yo=False,
-                    put_stress_homo=False,
-                    put_yo_homo=False,
-                )
+                options = dict(put_accent=False, put_yo=False, put_stress_homo=False, put_yo_homo=False)
+            if left:
+                if self._suffix is None:
+                    self._suffix = SuffixModel(model.packages[0])  # type: ignore[attr-defined]
+                try:
+                    audio = self._suffix.render(left, text, speaker=speaker, sample_rate=self.sample_rate, **options)
+                except Unaligned:
+                    audio = model.apply_tts(text=text, speaker=speaker, sample_rate=self.sample_rate, **options)
             else:
-                audio = model.apply_tts(text=text, speaker=speaker, sample_rate=self.sample_rate)
+                audio = model.apply_tts(text=text, speaker=speaker, sample_rate=self.sample_rate, **options)
             if not 0 < audio.numel() <= remaining:
                 raise ValueError("invalid synthesized duration")
             pcm: bytes = audio.mul_(32767).clamp_(-32768, 32767).short().cpu().numpy().tobytes()

@@ -6,6 +6,13 @@ from the existing `F5TTS.synthesize` and `SileroTTS.synthesize` calls. Importing
 `lumivox_ttslab` does not import model runtimes. Pipeline construction loads and
 warms the chosen backend; there is no flush or separate warmup call.
 
+For consecutive plain Russian statements ending in periods, Silero can condition
+pronunciation on the previous prepared segment in this stream. No extra text wait
+or repeated audio. `Audio.reading` and source offsets cover only the new segment.
+Questions, mixed scripts, ambiguous joins and pairs over 600 prepared characters
+including the separator use independent synthesis. `rvc_context=False` disables
+only RVC context, not this text context. Low-level Silero calls remain independent.
+
 Pass an optional [RVC voice](rvc.md) as `voice_converter=` to `SpeechPipeline.silero()` only. The pipeline borrows it and converts each complete segment to 24 kHz before delivery. Native `RVCVoice` instances use generated context automatically by default; set `rvc_context=False` to disable it, or `True` to enable it explicitly. Generic converters are unchanged. No fallback on conversion error.
 
 Run the F5 example from the data root with the prepared model and reference files.

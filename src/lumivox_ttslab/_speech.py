@@ -23,6 +23,12 @@ class UnsupportedText(SynthesisError):
     """The selected voices cannot render the input faithfully."""
 
 
+class Attempt(Event):
+    """Per-stream cancellation signal and worker-owned Silero clause."""
+
+    clause: str = ""
+
+
 class Renderer(Protocol):
     @property
     def sample_rate(self) -> int: ...

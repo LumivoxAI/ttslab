@@ -24,6 +24,9 @@ transcripts, derived voice data and synthesized audio local and out of releases.
 
 ## Integration boundary
 
+Silero can use the preceding Russian statement in the same stream for pronunciation.
+This text context is independent of RVC and does not apply to low-level calls.
+
 Synthesis returns mono S16LE bytes. Use the reported sample rate. Keep blocking
 inference off the event loop, reuse loaded models and close them after use.
 The application owns playback, interruption of delivered audio and transport.

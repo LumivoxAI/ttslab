@@ -7,9 +7,10 @@ from concurrent.futures import CancelledError
 
 from .accent import RussianAccent
 from .silero import EN_VOICES, RU_VOICES, SileroTTS, _phrases
-from ._speech import InputTooLong, UnsupportedText
+from ._speech import Attempt, InputTooLong, UnsupportedText
 from .normalization import RussianNormalizer
 from .pronunciation import Reading, RussianPronunciation
+from ._silero_context import statement
 
 _LETTER = re.compile(r"[A-Za-zА-Яа-яЁё]")
 
@@ -69,6 +70,14 @@ class SileroRenderer:
         return reading
 
     def render(self, prepared: Reading, cancel: Event) -> bytes:
+        if cancel.is_set():
+            raise CancelledError
+        if isinstance(cancel, Attempt):
+            left = cancel.clause
+            text = prepared.text
+            cancel.clause = text if statement(text) else ""
+            if left and cancel.clause and len(left) + 1 + len(text) <= self._model._max_chars:
+                return self._model._continuation(self._ru_voice, left, text)
         runs = self._model.synthesize(prepared, ru_voice=self._ru_voice, en_voice=self._en_voice)
         parts: list[bytes] = []
         while not cancel.is_set():

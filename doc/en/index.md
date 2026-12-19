@@ -155,6 +155,12 @@ This API is distinct from `F5TTS.synthesize` (complete-phrase PCM) and
 package import time. Construction loads and warms the selected backend; there is
 no separate flush or warmup operation. Models and references remain local.
 
+For adjacent plain Russian statements ending in periods, `SpeechPipeline.silero()`
+can use the previous prepared segment for pronunciation without waiting for more
+text. Only new speech is returned. Questions, mixed-language segments, unsafe
+alignment and over-budget pairs use independent synthesis. This does not change
+source offsets or readings and is independent of `rvc_context`.
+
 ```python
 from pathlib import Path
 from lumivox_ttslab import (SpeechPipeline, SpeechStream, Audio, BusyError,
