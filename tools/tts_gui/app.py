@@ -1,3 +1,4 @@
+import re
 import json
 import signal
 import asyncio
@@ -22,6 +23,7 @@ from .forms import (
     f5_settings,
     load_phrases,
     qwen_settings,
+    pronunciation_rules,
 )
 from .results import (
     F5_MODELS,
@@ -131,12 +133,19 @@ def build_ui(
             rvc_rms_mix_rate.set_value(config.rvc_rms_mix_rate)
             rvc_context.set_value(config.rvc_context)
         normalize_text.set_value(True if isinstance(config, Settings) and config.pipeline else config.normalize_text)
-        accent_text.set_value(
-            False
-            if isinstance(config, Settings) and config.pipeline
-            else config.accent_text
-            if isinstance(config, (Settings, F5Settings))
-            else False
+        stress_mode.set_value(config.pronunciation.stress)
+        pronunciation_enabled.set_value(config.pronunciation.rules)
+        domain_rules.set_value(
+            "\n".join(
+                ("re:" if rule.regex else "") + rule.pattern + " => " + rule.replacement
+                for rule in config.pronunciation.domain
+            )
+        )
+        user_rules.set_value(
+            "\n".join(
+                ("re:" if rule.regex else "") + rule.pattern + " => " + rule.replacement
+                for rule in config.pronunciation.user
+            )
         )
         if isinstance(config, F5Settings):
             f5_model.set_value(config.model)
@@ -203,7 +212,10 @@ def build_ui(
                 f5_steps.value,
                 f5_limit.value,
                 normalize_text=normalize_text.value,
-                accent_text=accent_text.value,
+                stress=stress_mode.value,
+                rules=pronunciation_enabled.value,
+                domain=pronunciation_rules(domain_rules.value),
+                user=pronunciation_rules(user_rules.value),
                 model=f5_model.value,
             )
         return settings(
@@ -216,7 +228,10 @@ def build_ui(
             ru_voice=ru_voice.value,
             en_voice=en_voice.value,
             normalize_text=True if pipeline.value else normalize_text.value,
-            accent_text=False if pipeline.value else accent_text.value,
+            stress=stress_mode.value,
+            rules=pronunciation_enabled.value,
+            domain=pronunciation_rules(domain_rules.value),
+            user=pronunciation_rules(user_rules.value),
             rvc_voice=rvc_voice.value if rvc_enabled.value else None,
             pipeline=pipeline.value,
             rvc_pitch=int(rvc_pitch.value or 0),
@@ -231,7 +246,8 @@ def build_ui(
         preview_revision += 1
         preview_fields["Исходный"].set_text(editor.value)
         preview_fields["Нормализованный"].set_text("—")
-        preview_fields["С ударениями"].set_text("—")
+        preview_fields["Эффективное чтение"].set_text("—")
+        preview_fields["Правки правил"].set_text("—")
         preview_error.set_text("")
 
     async def preview() -> None:
@@ -242,17 +258,21 @@ def build_ui(
                 controller.prepare,
                 editor.value,
                 normalize=normalize_text.value,
-                accent=backend.value in ("Silero", "F5") and accent_text.value,
+                pronunciation=selected().pronunciation,
+                backend=backend.value.lower(),
             )
-        except (ValueError, RuntimeError, OSError, ImportError) as error:
+        except (ValueError, RuntimeError, OSError, ImportError, re.error, IndexError) as error:
             if revision == preview_revision:
                 preview_error.set_text(str(error) or "Не удалось подготовить текст")
             return
         if revision != preview_revision or result is None:
             return
-        normalized, accented = result
+        normalized, reading = result
         preview_fields["Нормализованный"].set_text(normalized)
-        preview_fields["С ударениями"].set_text(accented.marked if accented else "—")
+        preview_fields["Эффективное чтение"].set_text(reading.text)
+        preview_fields["Правки правил"].set_text(
+            ", ".join(f"{before} → {after}" for before, after in reading.corrections) or "—"
+        )
 
     def selected_generation() -> QwenGeneration | F5Generation:
         if backend.value == "F5":
@@ -339,10 +359,19 @@ def build_ui(
     with ui.card().classes("w-full"):
         with ui.row():
             normalize_text = ui.checkbox("Нормализовать текст", value=False)
-            accent_text = ui.checkbox("Расставлять ударения и ё", value=False)
+            stress_mode = ui.select(
+                {"auto": "Автоматически", "none": "Без автоматических ударений", "ruaccent": "RUAccent Small"},
+                label="Ударения",
+                value="auto",
+            ).classes("w-56")
+            pronunciation_enabled = ui.checkbox("Правила произношения", value=True)
+        with ui.expansion("Словари произношения", icon="menu_book").classes("w-full"):
+            ui.label("Одна запись на строку: слово/фраза => замена; для regex добавьте re: перед шаблоном.")
+            domain_rules = ui.textarea("Доменные правила", value="").props("rows=2").classes("w-full")
+            user_rules = ui.textarea("Пользовательские правила", value="").props("rows=2").classes("w-full")
         ui.label("Предпросмотр подготовки")
         preview_fields: dict[str, ui.label] = {}
-        for name in ("Исходный", "Нормализованный", "С ударениями"):
+        for name in ("Исходный", "Нормализованный", "Эффективное чтение", "Правки правил"):
             with ui.column().classes("w-full gap-0"):
                 ui.label(name).classes("font-medium")
                 preview_fields[name] = ui.label().classes("font-mono text-sm whitespace-pre-wrap")
@@ -362,7 +391,7 @@ def build_ui(
                 .classes("grow basis-48")
             )
             ui.button("Сбросить", on_click=lambda: restore(defaults)).props("flat")
-        ui.label("Без нормализации числа могут пропасть. Без внешних ударений их расставляет Silero.").classes(
+        ui.label("Без нормализации числа могут пропасть. Без автоматических ударений их расставляет Silero.").classes(
             "text-slate-600"
         )
         with ui.expansion("Технические настройки", icon="tune").classes("w-full"):
@@ -463,11 +492,14 @@ def build_ui(
             memory = ui.label().classes("text-slate-600")
             models = ui.row()
         editor.on_value_change(count)
-        for source in (editor, backend, normalize_text, accent_text):
+        for source in (editor, backend, normalize_text, stress_mode, pronunciation_enabled, domain_rules, user_rules):
             source.on_value_change(reset_preview)
         controls = (
             normalize_text,
-            accent_text,
+            stress_mode,
+            pronunciation_enabled,
+            domain_rules,
+            user_rules,
             reference,
             f5_model,
             f5_reference,
@@ -505,38 +537,52 @@ def build_ui(
             active_pipeline = backend.value == "Silero" and pipeline.value
             if active_pipeline:
                 normalize_text.set_value(True)
-                accent_text.set_value(False)
                 warm.set_value(True)
             normalize_text.set_enabled(not active_pipeline)
-            accent_text.set_enabled(backend.value in ("Silero", "F5") and not active_pipeline)
+            stress_mode.set_enabled(backend.value != "Qwen")
+            pronunciation_enabled.set_enabled(backend.value != "Qwen")
+            domain_rules.set_enabled(backend.value != "Qwen")
+            user_rules.set_enabled(backend.value != "Qwen")
             warm.set_enabled(not active_pipeline)
             switch()
 
-        whole_preparation = (defaults.normalize_text, defaults.accent_text, defaults.warmup)
+        whole_preparation = (defaults.normalize_text, defaults.warmup)
 
         def mode_changed() -> None:
             nonlocal whole_preparation
             if pipeline.value:
-                whole_preparation = normalize_text.value, accent_text.value, warm.value
+                whole_preparation = normalize_text.value, warm.value
             else:
                 normalize_text.set_value(whole_preparation[0])
-                accent_text.set_value(whole_preparation[1])
-                warm.set_value(whole_preparation[2])
+                warm.set_value(whole_preparation[1])
             pipeline_changed()
 
         pipeline.on_value_change(mode_changed)
         pipeline_changed()
 
-        preparation = {"Silero": (False, False), "Qwen": (False, False), "F5": (True, True)}
+        preparation = {
+            "Silero": (False, "auto", True, "", ""),
+            "Qwen": (False, "auto", False, "", ""),
+            "F5": (True, "ruaccent", True, "", ""),
+        }
         previous_backend = backend.value
 
         def backend_changed() -> None:
             nonlocal previous_backend
-            preparation[previous_backend] = normalize_text.value, accent_text.value
+            preparation[previous_backend] = (
+                normalize_text.value,
+                stress_mode.value,
+                pronunciation_enabled.value,
+                domain_rules.value,
+                user_rules.value,
+            )
             previous_backend = backend.value
-            normalize, accent = preparation[backend.value]
+            normalize, stress, rules, domain, user = preparation[backend.value]
+            pronunciation_enabled.set_value(rules)
+            domain_rules.set_value(domain)
+            user_rules.set_value(user)
             normalize_text.set_value(normalize)
-            accent_text.set_value(accent)
+            stress_mode.set_value(stress)
             pipeline_changed()
 
         backend.on_value_change(backend_changed)
@@ -586,6 +632,11 @@ def build_ui(
                         f"защита {config.rvc_protect:g} · RMS mix {config.rvc_rms_mix_rate:g} · "
                         f"ContentVec-контекст {'вкл.' if config.rvc_context else 'выкл.'}"
                     )
+            stress = config.pronunciation.stress
+            predictor = {"none": "отключены", "ruaccent": "RUAccent Small", "auto": config.backend}[stress]
+            if isinstance(config, F5Settings) and stress == "auto":
+                predictor = "RUAccent Small"
+            voice += f" · ударения: {predictor} · правила: {'вкл.' if config.pronunciation.rules else 'выкл.'}"
             ui.label(
                 f"{config.backend} · {voice} · первый PCM {clip.first_pcm_s:.3f} с · "
                 f"{config.device} · {clip.duration_s:.2f} с · {clip.sample_rate} Гц · "
@@ -593,13 +644,29 @@ def build_ui(
             ).classes("text-slate-600")
             for warning in clip.warnings:
                 ui.label(warning).classes("text-orange-900")
-            if clip.normalized_text is not None or clip.accented_text is not None:
-                with ui.expansion("Подготовленный текст"):
-                    ui.label("Нормализованный").classes("font-medium")
-                    ui.label(clip.normalized_text or clip.text).classes("font-mono whitespace-pre-wrap")
-                    if clip.accented_text is not None:
-                        ui.label("С ударениями").classes("font-medium")
-                        ui.label(clip.accented_text).classes("font-mono whitespace-pre-wrap")
+            if clip.normalized_text is not None or clip.reading is not None or clip.segment_readings:
+                with ui.expansion("Эффективное чтение и правки"):
+                    if clip.normalized_text is not None:
+                        ui.label("Нормализованный").classes("font-medium")
+                        ui.label(clip.normalized_text).classes("font-mono whitespace-pre-wrap")
+                    if clip.reading is not None:
+                        ui.label("Передано движку").classes("font-medium")
+                        ui.label(clip.reading.text).classes("font-mono whitespace-pre-wrap")
+                        ui.label("Селективные правки").classes("font-medium")
+                        ui.label(
+                            ", ".join(f"{before} → {after}" for before, after in clip.reading.corrections) or "Нет"
+                        ).classes("font-mono whitespace-pre-wrap")
+                    for i, reading in enumerate(clip.segment_readings):
+                        if reading is None:
+                            continue
+                        with ui.column().classes("w-full gap-0"):
+                            ui.label(f"Сегмент {i + 1} · подготовленное чтение").classes("font-medium")
+                            ui.label(reading.text).classes("font-mono whitespace-pre-wrap")
+                            if reading.corrections:
+                                ui.label(
+                                    "Правки: "
+                                    + ", ".join(f"{before} → {after}" for before, after in reading.corrections)
+                                ).classes("font-mono whitespace-pre-wrap")
             if clip.segments:
                 with ui.expansion("Сегменты SpeechPipeline"):
                     for start, end in clip.segments:

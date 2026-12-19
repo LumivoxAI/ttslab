@@ -4,7 +4,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 
 import pytest
 
-from lumivox_ttslab import Audio, BusyError, InputTooLong, SpeechPipeline, SynthesisError, UnsupportedText
+from lumivox_ttslab import Audio, Reading, BusyError, InputTooLong, SpeechPipeline, SynthesisError, UnsupportedText
 from lumivox_ttslab.rvc import ConvertedAudio
 from lumivox_ttslab.pipeline import _ConvertedRenderer
 
@@ -20,21 +20,21 @@ class Probe:
         self.release.set()
         self.closed = False
 
-    def prepare(self, text: str) -> str:
+    def prepare(self, text: str, *, final: bool = True) -> Reading:
         if "漢" in text:
             raise UnsupportedText
         reading = text.replace("5", "пять")
         if len(reading) > self.limit:
             raise InputTooLong
-        return reading
+        return Reading(text, reading, (), self)
 
-    def render(self, prepared: str, cancel: Event) -> bytes:
-        self.calls.append(prepared)
+    def render(self, prepared: Reading, cancel: Event) -> bytes:
+        self.calls.append(prepared.text)
         self.started.set()
         assert self.release.wait(3)
-        if prepared == "Сбой":
+        if prepared.text == "Сбой":
             raise ValueError("backend")
-        return prepared.encode("utf-16le")
+        return prepared.text.encode("utf-16le")
 
     def close(self) -> None:
         self.closed = True

@@ -11,13 +11,14 @@ from collections.abc import Callable, Generator
 
 from lumivox_core.logger import Logger
 
-from lumivox_ttslab import SpeechStream, SpeechPipeline
+from lumivox_ttslab import Reading, SpeechStream, SpeechPipeline, RussianPronunciation
 from lumivox_ttslab.f5 import F5TTS, F5Generation
 from lumivox_ttslab.rvc import RVC, RVCVoice, RVCContext, ConvertedAudio
 from lumivox_ttslab.qwen import QwenTTS, QwenGeneration
-from lumivox_ttslab.accent import AccentedText, RussianAccent
+from lumivox_ttslab.accent import RussianAccent
 from lumivox_ttslab.silero import SileroTTS, _context_pcm
 from lumivox_ttslab.normalization import NormalizedText, RussianNormalizer
+from lumivox_ttslab.pronunciation import Pronunciation
 
 from .results import Config, Result, Settings, F5Settings, QwenSettings
 
@@ -51,7 +52,7 @@ class Snapshot:
 class _Pipeline:
     """Capture the input to the real segment converter during one serialized GUI attempt."""
 
-    def __init__(self, config: Settings) -> None:
+    def __init__(self, config: Settings, accent: RussianAccent | None = None) -> None:
         self.voice: RVCVoice | None = None
         self.context: RVCContext | None = None
         self.source: list[bytes] = []
@@ -61,6 +62,8 @@ class _Pipeline:
             device=config.device,
             ru_voice=config.ru_voice,
             en_voice=config.en_voice,
+            pronunciation=config.pronunciation,
+            accent=accent,
             # The entire editor submission must fit before we start reading audio.
             max_pending_chars=max(4096, config.max_chars),
             voice_converter=self,
@@ -111,19 +114,18 @@ class _Instance:
 
     def blocks(
         self,
-        text: str | AccentedText,
+        text: Reading,
         config: Config,
         generation: QwenGeneration | F5Generation | None = None,
         cancel: threading.Event | None = None,
-        reference_text: str = "",
+        reference_text: str | Reading = "",
     ) -> Generator[bytes]:
         if isinstance(self.model, QwenTTS):
-            assert isinstance(text, str)
             yield from self.model.synthesize(
                 text, generation=generation if isinstance(generation, QwenGeneration) else None
             )
         elif isinstance(self.model, F5TTS):
-            assert isinstance(text, str) and isinstance(config, F5Settings) and isinstance(generation, F5Generation)
+            assert isinstance(config, F5Settings) and isinstance(generation, F5Generation)
             yield self.model.synthesize(
                 text,
                 reference_audio=config.reference / "data.wav",
@@ -212,27 +214,22 @@ class Controller:
             elif attempt.action == "generate":
                 config = attempt.settings
                 pipeline = isinstance(config, Settings) and config.pipeline
-                normalized, accented = self.prepare(
-                    attempt.text,
-                    normalize=config.normalize_text and not pipeline,
-                    accent=not pipeline and isinstance(config, (Settings, F5Settings)) and config.accent_text,
-                )
-                effective = accented.marked if accented else normalized
-                if len(effective.strip()) > config.max_chars:
-                    raise _SetupError(f"После подготовки текст превышает лимит {config.max_chars} символов")
+                target = self._normalize(attempt.text, config.normalize_text and not pipeline)
+                normalized = target.normalized if isinstance(target, NormalizedText) else target
                 self._check_cancelled(attempt)
                 instance, setup_s = self._get_instance(config, attempt)
+                reading = None if isinstance(instance.model, _Pipeline) else instance.model.prepare(target)
+                effective = reading.text if reading is not None else normalized
+                if len(effective.strip()) > config.max_chars:
+                    raise _SetupError(f"После подготовки текст превышает лимит {config.max_chars} символов")
                 voice, context, voice_setup = self._load_voice(instance, attempt)
                 if voice_setup is not None:
                     setup_s = (setup_s or 0) + voice_setup
-                reference_text = ""
+                reference_reading: Reading | str = ""
                 if isinstance(config, F5Settings):
-                    reading, marked = self.prepare(
-                        (config.reference / "data.lab").read_text(encoding="utf-8"),
-                        normalize=config.normalize_text,
-                        accent=config.accent_text,
-                    )
-                    reference_text = marked.marked if marked else reading
+                    assert isinstance(instance.model, F5TTS)
+                    transcript = (config.reference / "data.lab").read_text(encoding="utf-8")
+                    reference_reading = instance.model.prepare(self._normalize(transcript, config.normalize_text))
                 self._check_cancelled(attempt)
                 with self._lock:
                     self._status = "Синтез"
@@ -242,15 +239,19 @@ class Controller:
                 first_pcm_s = None
                 segments: list[tuple[int, int]] = []
                 source: list[bytes] = []
+                segment_readings: list[Reading | None] = []
                 if isinstance(instance.model, _Pipeline):
-                    blocks = self._pipeline_blocks(instance.model, attempt, voice, context, segments, source)
+                    blocks = self._pipeline_blocks(
+                        instance.model, attempt, voice, context, segments, source, segment_readings
+                    )
                 else:
+                    assert reading is not None
                     blocks = instance.blocks(
-                        effective if isinstance(config, F5Settings) else accented or normalized,
+                        reading,
                         config,
                         attempt.generation,
                         attempt._cancelled,
-                        reference_text,
+                        reference_reading,
                     )
                 started = time.monotonic()
                 with closing(blocks) as stream:
@@ -287,7 +288,8 @@ class Controller:
                     source_pcm=b"".join(source) if source else None,
                     segments=tuple(segments),
                     normalized_text=normalized if config.normalize_text and not pipeline else None,
-                    accented_text=accented.marked if accented else None,
+                    reading=reading,
+                    segment_readings=tuple(segment_readings),
                 )
             elif attempt.action == "unload":
                 self._unload(attempt.settings)
@@ -325,6 +327,7 @@ class Controller:
         context: RVCContext | None,
         segments: list[tuple[int, int]],
         source: list[bytes],
+        readings: list[Reading | None],
     ) -> Generator[bytes]:
         with self._lock:
             self._check_cancelled(attempt)
@@ -336,6 +339,7 @@ class Controller:
             stream.end_input()
             for clip in stream:
                 segments.append((offset + clip.start, offset + clip.end))
+                readings.append(clip.reading)
                 yield clip.pcm
         finally:
             stream.cancel()
@@ -386,34 +390,42 @@ class Controller:
                 self._pins["B"],
             )
 
-    def prepare(self, text: str, *, normalize: bool, accent: bool) -> tuple[str, AccentedText | None]:
-        """Prepare text independently of TTS configuration, references and weights."""
-        if not normalize and not accent:
-            return text, None
+    def _normalize(self, text: str, enabled: bool) -> str | NormalizedText:
+        if not enabled:
+            return text
         with self._preparation_lock:
-            prepared: str | NormalizedText = text
-            normalized = text
-            if normalize:
-                if self._normalizer is None:
-                    try:
-                        self._normalizer = RussianNormalizer()
-                    except ImportError:
-                        raise _SetupError("Для нормализации установите дополнение [normalize].") from None
-                prepared = self._normalizer.prepare(text)
-                normalized = prepared.normalized
-            if accent:
-                if self._accent is None:
-                    accent_path = self._data / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a"
-                    try:
-                        self._accent = RussianAccent(accent_path)
-                    except FileNotFoundError:
-                        raise _SetupError(
-                            "Не найдены локальные веса RUAccent Small; проверьте каталог модели."
-                        ) from None
-                    except ImportError:
-                        raise _SetupError("Для ударений установите GUI-дополнение accent.") from None
-                return normalized, self._accent.prepare(prepared)
-            return normalized, None
+            if self._normalizer is None:
+                try:
+                    self._normalizer = RussianNormalizer()
+                except ImportError:
+                    raise _SetupError("Для нормализации установите дополнение [normalize].") from None
+            return self._normalizer.prepare(text)
+
+    def _accent_for(self, profile: RussianPronunciation, f5: bool) -> RussianAccent | None:
+        if profile.stress != "ruaccent" and not (f5 and profile.stress == "auto"):
+            return None
+        with self._preparation_lock:
+            if self._accent is None:
+                try:
+                    self._accent = RussianAccent(self._data / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a")
+                except FileNotFoundError:
+                    raise _SetupError("Не найдены локальные веса RUAccent Small; проверьте каталог модели.") from None
+                except ImportError:
+                    raise _SetupError("Для ударений установите GUI-дополнение accent.") from None
+            return self._accent
+
+    def prepare(
+        self,
+        text: str,
+        *,
+        normalize: bool,
+        pronunciation: RussianPronunciation,
+        backend: Literal["silero", "f5", "qwen"] = "silero",
+    ) -> tuple[str, Reading]:
+        """Preview without TTS weights or reference audio."""
+        prepared = self._normalize(text, normalize)
+        stage = Pronunciation(backend, pronunciation, accent=self._accent_for(pronunciation, backend == "f5"))
+        return prepared.normalized if isinstance(prepared, NormalizedText) else prepared, stage.prepare(prepared)
 
     def pin(self, slot: Slot, stem: str) -> None:
         if slot not in ("A", "B"):
@@ -528,17 +540,14 @@ class Controller:
             if not torch.cuda.is_available():
                 raise _SetupError("CUDA недоступна. Проверьте драйвер NVIDIA или выберите Silero на CPU.")
             device = f"cuda:{torch.cuda.current_device()}"
-        if isinstance(settings, QwenSettings):
+        if isinstance(settings, (QwenSettings, F5Settings)):
             return replace(settings, device=device, normalize_text=False)
-        if isinstance(settings, F5Settings):
-            return replace(settings, device=device, normalize_text=False, accent_text=False)
         return replace(
             settings,
             device=device,
             ru_voice=settings.ru_voice if settings.pipeline else "xenia",
             en_voice=settings.en_voice if settings.pipeline else "en_0",
             normalize_text=settings.pipeline,
-            accent_text=False,
             rvc_voice=None,
             rvc_pitch=0,
             rvc_index_rate=0.0,
@@ -557,22 +566,32 @@ class Controller:
                 max_chars=settings.max_chars,
                 chunk_size=settings.chunk_size,
                 non_streaming_mode=settings.non_streaming_mode,
+                pronunciation=settings.pronunciation,
                 logger=self._logger,
             )
         if isinstance(settings, F5Settings):
             return F5TTS(
-                settings.checkpoint, settings.vocab, settings.vocos, device=settings.device, logger=self._logger
+                settings.checkpoint,
+                settings.vocab,
+                settings.vocos,
+                device=settings.device,
+                pronunciation=settings.pronunciation,
+                accent=self._accent_for(settings.pronunciation, True),
+                logger=self._logger,
             )
         if settings.backend != "Silero":
             raise ValueError(f"Неизвестный движок: {settings.backend}")
+        accent = self._accent_for(settings.pronunciation, False)
         if settings.pipeline:
-            return _Pipeline(settings)
+            return _Pipeline(settings, accent)
         return SileroTTS(
             settings.ru_path,
             english_path=settings.english_path,
             device=settings.device,
             warmup=settings.warmup,
             max_chars=settings.max_chars,
+            pronunciation=settings.pronunciation,
+            accent=accent,
             logger=self._logger,
         )
 

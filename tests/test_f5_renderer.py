@@ -9,7 +9,7 @@ from concurrent.futures import CancelledError
 
 import pytest
 
-from lumivox_ttslab import SpeechPipeline, UnsupportedText
+from lumivox_ttslab import Reading, SpeechPipeline, UnsupportedText
 from lumivox_ttslab._f5_renderer import F5Renderer
 from lumivox_ttslab._silero_renderer import SileroRenderer
 
@@ -58,7 +58,7 @@ def test_live_attempts(backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
         entered = Event()
         adapter = F5Renderer if backend == "f5" else SileroRenderer
 
-        def observe(self: F5Renderer | SileroRenderer, prepared: str, cancel: Event) -> bytes:
+        def observe(self: F5Renderer | SileroRenderer, prepared: Reading, cancel: Event) -> bytes:
             entered.set()
             if isinstance(self, F5Renderer):
                 return f5_render(self, prepared, cancel)

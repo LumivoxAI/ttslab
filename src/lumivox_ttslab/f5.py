@@ -12,6 +12,10 @@ from concurrent.futures import CancelledError
 
 from lumivox_core.logger import Logger
 
+from .accent import RussianAccent
+from .normalization import NormalizedText
+from .pronunciation import Reading, Pronunciation, RussianPronunciation
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class F5Generation:
@@ -52,6 +56,9 @@ class F5TTS:
         vocos: str | Path,
         *,
         device: str = "cuda",
+        pronunciation: RussianPronunciation | None = None,
+        accent_path: str | Path | None = None,
+        accent: RussianAccent | None = None,
         logger: Logger | None = None,
     ) -> None:
         ready = False
@@ -70,6 +77,7 @@ class F5TTS:
             ):
                 if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                     raise ValueError(f"Unexpected ESpeech artifact: {path.name}")
+            self._pronunciation = Pronunciation("f5", pronunciation or RussianPronunciation.f5(), accent_path, accent)
             from ._f5 import Engine
 
             self._lock = Lock()
@@ -80,18 +88,23 @@ class F5TTS:
                 with suppress(Exception):
                     logger.info("f5_initialized", success=ready)
 
+    def prepare(self, text: str | NormalizedText, *, final: bool = True) -> Reading:
+        return self._pronunciation.prepare(text, final=final)
+
     def synthesize(
         self,
-        text: str,
+        text: str | Reading,
         *,
         reference_audio: str | Path,
-        reference_text: str,
+        reference_text: str | Reading,
         generation: F5Generation = F5Generation(),
         cancel: Event | None = None,
     ) -> bytes:
         """Use + before stressed vowels. Cancellation discards the entire phrase."""
-        text = text.strip()
-        transcript = reference_text.strip()
+        if cancel is not None and cancel.is_set():
+            raise CancelledError
+        text = self._pronunciation.prepare(text).text.strip()
+        transcript = self._pronunciation.prepare(reference_text).text.strip()
         if not 1 <= len(text) <= 600 or not transcript:
             raise ValueError("Expected 1–600 characters and a nonempty reference transcript")
         if not transcript.endswith((".", "!", "?", "…")):
@@ -107,6 +120,7 @@ class F5TTS:
         """Wait for the current call and release the model and vocoder."""
         with self._lock:
             self._engine = None
+            self._pronunciation.close()
 
     def __enter__(self) -> Self:
         return self

@@ -44,9 +44,14 @@ both reference files on each utterance and rebuilds the voice on content changes
 Default `warmup=True` captures graphs and finishes one real voice probe; `False`
 defers both to first use. Optional `logger` takes a Core logger for one setup result.
 
-Pass one prepared string. Keep the original in the caller: `+` before a Russian
-vowel becomes a single combining acute after it. No script routing, general number
-or abbreviation expansion. Blank text yields nothing. `max_chars=600` (1–600)
+Pass one string. Keep the original in the caller: `+` before a Russian vowel is
+converted to a single combining acute after it. `QwenTTS` accepts `pronunciation=` and defaults to `RussianPronunciation.qwen()`
+(`stress="auto", rules=False`). Qwen rejects external stress modes, enabled rules
+and custom rules; its automatic model stress remains internal. `prepare(text)`
+returns a `Reading` and `synthesize` accepts that same-adapter reading or a string.
+For Qwen the reading converts manual `+` to combining acute; it adds no external
+stress or rule corrections. No script routing, general
+number or abbreviation expansion. Blank text yields nothing. `max_chars=600` (1–600)
 counts trimmed characters. `chunk_size=4` selects 2, 4 or 8 codec frames per
 block, not a latency guarantee. `non_streaming_mode=None` or `False` conditions
 on text stepwise; `True` uses the full text and may exceed the context limit.

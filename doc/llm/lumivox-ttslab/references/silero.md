@@ -34,9 +34,20 @@ constructor runs three probes per loaded voice before returning. `warmup=False`
 skips probes, not loading. Use `with` or call `close()` (safe repeatedly):
 wait for the active run, release weights but not the CUDA context or shared
 cache. Further rendering raises `RuntimeError`; reload via a new instance.
-`synthesize(text, ru_voice="xenia", en_voice="en_0")` is a blocking iterator,
-serialized per model call on one instance. Override these keyword defaults per
-request without reloading weights. `lumivox_ttslab.silero` exposes `RU_VOICES`
+`SileroTTS(ru_path, *, english_path=None, device="cpu", warmup=True,
+max_chars=600, pronunciation=None, accent_path=None, accent=None, logger=None)`
+accepts the pronunciation settings at construction. `synthesize(text,
+ru_voice="xenia", en_voice="en_0")` is a blocking iterator, serialized per model
+call on one instance. Override voice defaults per request without reloading
+weights. Omitting `pronunciation` uses
+`RussianPronunciation.silero()`. `stress="none"` disables native Russian
+stress and ё handling; `auto` leaves Silero's native predictions enabled.
+`accent_path` and `accent` are mutually exclusive setup options and are accepted
+only with `stress="ruaccent"`; provide one local Small asset path or a shared
+`RussianAccent` instance. Path construction makes the adapter own its accentor;
+a supplied instance is borrowed, thread-safe and may be shared. `prepare(text)`
+returns a `Reading`; pass it to the same adapter's `synthesize` to bypass
+re-preparation. See [Russian pronunciation](preparation.md#prepare-russian-pronunciation). `lumivox_ttslab.silero` exposes `RU_VOICES`
 (`aidar`, `baya`, `kseniya`, `xenia`, `eugene`) and `EN_VOICES` (`en_0` through
 `en_117`). Invalid names including `random` raise `ValueError` on iteration.
 Only the defaults are warmed. Each mono S16LE chunk at 24 kHz is a complete

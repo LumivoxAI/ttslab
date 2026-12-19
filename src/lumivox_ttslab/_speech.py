@@ -4,6 +4,8 @@ from typing import Protocol
 from threading import Event
 from collections.abc import Callable
 
+from .pronunciation import Reading
+
 
 class BusyError(RuntimeError):
     """Another attempt owns this pipeline."""
@@ -25,9 +27,9 @@ class Renderer(Protocol):
     @property
     def sample_rate(self) -> int: ...
 
-    def prepare(self, text: str) -> str: ...
+    def prepare(self, text: str, *, final: bool = True) -> Reading: ...
 
-    def render(self, prepared: str, cancel: Event) -> bytes: ...
+    def render(self, prepared: Reading, cancel: Event) -> bytes: ...
 
     def close(self) -> None: ...
 

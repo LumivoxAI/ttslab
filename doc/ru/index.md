@@ -97,22 +97,20 @@ SHA-256 `config.yaml` и `pytorch_model.bin` Vocos —
 ```python
 from pathlib import Path
 from lumivox_ttslab.f5 import F5Generation, F5TTS
-from lumivox_ttslab.accent import RussianAccent
-from lumivox_ttslab.normalization import RussianNormalizer
+from lumivox_ttslab import RussianPronunciation
 
 root = Path("/local/data")
-normalizer = RussianNormalizer()
-accent = RussianAccent(root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a")
-def prepare(text: str) -> str:
-    return accent.prepare(normalizer.prepare(text)).marked
+pronunciation = RussianPronunciation.f5()
 with F5TTS(root / "model/f5/sft_256k/espeech_tts_256k.pt",
            root / "model/f5/sft_256k/vocab.txt",
            root / "model/vocos/vocos-mel-24khz",
-           device="cuda") as tts:
+           device="cuda", pronunciation=pronunciation,
+           accent_path=root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a") as tts:
+    reading = tts.prepare("Скажи з+амок.")
     pcm = tts.synthesize(
-        prepare("Скажи з+амок."),
+        reading,
         reference_audio=root / "reference/my-voice/data.wav",
-        reference_text=prepare((root / "reference/my-voice/data.lab").read_text(encoding="utf-8")),
+        reference_text=(root / "reference/my-voice/data.lab").read_text(encoding="utf-8"),
         generation=F5Generation(seed=42, speed=1.0, steps=16),
     )
     assert tts.sample_rate == 24000 and pcm and len(pcm) % 2 == 0
@@ -121,17 +119,22 @@ with F5TTS(root / "model/f5/sft_256k/espeech_tts_256k.pt",
 Для RL-V2 укажите в том же конструкторе `model/f5/rl_v2/espeech_tts_podcaster.pt`
 и `model/f5/rl_v2/vocab.txt`.
 
-`F5TTS(checkpoint, vocab, vocos, *, device="cuda", logger=None)` принимает
-явные пути `str` или `Path` к checkpoint и словарю, а также каталог Vocos с
-`config.yaml` и `pytorch_model.bin`. `device` принимает `cuda` или `cuda:N`;
-перехода на CPU нет. `F5Generation` неизменяем. Для обеих моделей в API и GUI
+`F5TTS(checkpoint, vocab, vocos, *, device="cuda", pronunciation=None,
+accent_path=None, accent=None, logger=None)` принимает явные пути `str` или
+`Path` к checkpoint и словарю, а также каталог Vocos с `config.yaml` и
+`pytorch_model.bin`. `device` принимает `cuda` или `cuda:N`; перехода на CPU нет.
+Если `pronunciation` не указан, используется `RussianPronunciation.f5()`.
+Для `auto` и `ruaccent` нужен ровно один локальный `accent_path` или общий объект
+`RussianAccent`; в других режимах оба параметра запрещены. `F5Generation` неизменяем. Для обеих моделей в API и GUI
 по умолчанию `seed=42`, `speed=1.0`, `steps=16`. Диапазоны — seed 0–2147483647,
 speed 0.3–2 и steps 4–64. `synthesize` принимает `cancel` типа `threading.Event`; отмена между
 шагами Euler вызывает `concurrent.futures.CancelledError`. Для освобождения
-ресурсов используйте `close()` или контекстный менеджер. Сохраняйте ручные знаки ударения `+`. При включении необязательной подготовки
-для целевого текста и расшифровки референса отдельно вызовите
-`RussianNormalizer.prepare`, затем `RussianAccent.prepare`; передайте в F5
-соответствующую строку `.marked`, сохранив `.original` отдельно.
+ресурсов используйте `close()` или контекстный менеджер. F5 применяет конфигурацию произношения к строкам; `Reading` из
+`tts.prepare()` для цели или `reference_text` позволяет избежать повторной
+подготовки. Сохраняйте ручные `+`
+и острые ударения. Нормализация независима: вызовите `RussianNormalizer.prepare`
+только если нужно раскрыть числа или выполнить другую нормализацию. Целевой
+текст и референс адаптер готовит согласованно.
 
 ## Конвертация голоса RVC
 
@@ -178,11 +181,12 @@ with SpeechPipeline.f5(
 ```
 
 `SpeechPipeline.f5(checkpoint, vocab, vocos, *, reference_audio, reference_text,
-accent_path, device="cuda", generation=F5Generation(),
-max_pending_chars=4096, max_pending_audio=2)` и
+pronunciation=None, accent_path=None, accent=None, device="cuda",
+generation=F5Generation(), max_pending_chars=4096, max_pending_audio=2)` и
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
-ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
-max_pending_audio=2, voice_converter=None, rvc_context=True)` принимают `str` или `Path`. `rvc_context` действует только для встроенных голосов RVC: для сегментов Silero создаётся и повторно используется контекст ContentVec; для него используется настроенный русский голос, в том числе при английском сегменте. Задайте `False`, чтобы отключить функцию; сторонние конвертеры не меняются. Установите `[f5,normalize,accent]`
+ru_voice="xenia", en_voice="en_0", pronunciation=None, accent_path=None,
+accent=None, max_pending_chars=4096, max_pending_audio=2,
+voice_converter=None, rvc_context=True)` принимают `str` или `Path`. `rvc_context` действует только для встроенных голосов RVC: для сегментов Silero создаётся и повторно используется контекст ContentVec; для него используется настроенный русский голос, в том числе при английском сегменте. Задайте `False`, чтобы отключить функцию; сторонние конвертеры не меняются. Установите `[f5,normalize,accent]`
 или `[silero,normalize]` соответственно.
 `pipe.sample_rate` доступен только для чтения. `pipe.stream(speculative=False)`
 создаёт единственный активный поток. `push_text(str)` принимает произвольные
@@ -369,48 +373,65 @@ print(normalized.original, "→", normalized.normalized, "→", accented.marked)
 
 ## Подготовка русского произношения
 
-Используйте локальный [RUAccent Small](https://huggingface.co/ruaccent/accentuator-v2)
-(MIT) без синтезатора. Один раз скачайте доверенный снимок вне библиотеки:
-
-```sh
-uv add '/path/to/ttslab[accent]'
-export RUACCENT_DIR=/path/to/local/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a
-uvx --from huggingface_hub hf download ruaccent/accentuator-v2 \
-  --revision 570b67d7dd5f76feeccaee992aada4b3cd7aac3a --local-dir "$RUACCENT_DIR" \
-  --include 'homograph_small/*' 'stress_small/*' stress_patch.json.gz
-```
-
-Переиспользуйте один экземпляр на CPU (по умолчанию `threads=4`, число положительное;
-необязательный `logger=`). При отсутствии каталогов модели будет локальная ошибка.
-Сначала раскройте числа и сокращения.
+`RussianPronunciation` применяет выборочные исправления произношения независимо
+от раскрытия чисел и другой нормализации. Правила только добавляют знак ударения
+перед гласной или `ё`, сохраняют буквы и регистр, не выводят морфологию и не
+разрешают контекстное `е/ё`. Явные `+`, комбинируемое ударение и написанная `ё`
+важнее пользовательских, доменных и системных правил. Сначала учитывается уровень
+(пользовательский, доменный, системный), затем выбирается самое левое совпадение,
+при равной начальной позиции — самое длинное, затем порядок объявления. Узкие системные правила
+исправляют `сколько и все` только перед реальным окончанием или тире и `всё равно`;
+глобальной замены `все` или `равно` нет.
 
 ```python
-import os
-from lumivox_ttslab.accent import RussianAccent
+from lumivox_ttslab import RussianPronunciation, PronunciationRule
 
-accent = RussianAccent(os.environ["RUACCENT_DIR"])
-prepared = accent.prepare("Пока я в душе, выключи чайник.")
-assert "д+уше" in prepared.marked and "душе" in prepared.original
+config = RussianPronunciation(
+    stress="auto", rules=True,
+    user=(PronunciationRule("имя", "и+мя"),),
+)
+without_system_rules = config.set(rules=False)
+assert config.rules and not without_system_rules.rules
 ```
 
-`AccentedText` сохраняет точный оригинал. В `.marked` восстановлена ё, перед
-ударной гласной стоит `+`. Ручная разметка `+` и комбинируемым знаком ударения
-имеет приоритет. Для Silero установите `[accent,silero]`, задайте `SILERO_RU`,
-как описано ниже, и передайте объект, а не `.marked`, чтобы отключить встроенную
-расстановку ударений, ё и разрешение омографов в русском тексте:
+`RussianPronunciation`, `PronunciationRule` и `Reading` экспортируются из
+`lumivox_ttslab`. `RussianPronunciation(*, stress="auto"|"none"|"ruaccent",
+rules=True, user=(), domain=())` — неизменяемая конфигурация. `.set(**changes)` возвращает
+новую, а `rules` включает и отключает только системные правила. Каждый словарь —
+кортеж `PronunciationRule(pattern, replacement, regex=False)`: литерал совпадает
+со словом или фразой, regex поддерживает обратные ссылки, оба варианта не
+чувствительны к регистру. Компиляция правил не загружает файлы модели.
+Рекомендации: `RussianPronunciation.silero()` (`auto`, правила включены),
+`.f5()` (`ruaccent`, правила включены), `.qwen()` (`auto`, правила выключены).
 
-```python
-from lumivox_ttslab.silero import SileroTTS
+Silero поддерживает `auto`, `none` и `ruaccent`; `none` отключает нативные ударения
+и обработку ё. F5 поддерживает `auto`, `none` и `ruaccent`; `auto` и `ruaccent`
+используют RUAccent Small, а `none` пропускает его. Qwen принимает только `auto`
+с выключенными правилами и отвергает собственные правила или внешнее ударение.
+Не запускайте два полных акцентатора. Установите `[accent]` и передайте локальный
+`accent_path` либо общий объект `RussianAccent` для `ruaccent` у Silero или
+`auto`/`ruaccent` у F5; передавайте ровно один, при неиспользуемом режиме оба
+параметра запрещены.
 
-with SileroTTS(os.environ["SILERO_RU"]) as tts:
-    assert next(tts.synthesize(prepared))
-```
+Если не указать `pronunciation=` в конструкторе модели или фабрике
+`SpeechPipeline.silero()` / `.f5()`, используется рекомендация движка; его также
+принимает `QwenTTS`. Низкоуровневый адаптер `prepare(text)` возвращает
+`Reading(original, text, corrections)`; например, `reading = tts.prepare("Это имя.")`
+применяет заданные правила. Синтез принимает строку (подготовит её по
+конфигурации) или `Reading` (уже подготовлен; повторная обработка обходится).
+Silero также принимает старый `AccentedText`. F5 одинаково готовит целевой текст
+и расшифровку референса. Сохраняйте `Reading.original` для отображения и исходных
+смещений; модели передаётся подготовленная строка. У сегмента pipeline фактическое
+чтение доступно через `Audio.reading`; расшифровка референса не журналируется.
 
-Знаки ударения учитываются в лимите символов. Для обхода внешней обработки передайте
-исходную строку. Для поддерживаемой модели Qwen передайте `.marked`: адаптер
-преобразует `+` в комбинируемое ударение. Не рассчитывайте на поддержку `+` другими
-движками. Сначала проверьте разметку, потом прослушайте: верная метка не гарантирует
-правильного произношения.
+`RussianAccent` остаётся доступен отдельно, если приложению нужен прямой вывод
+RUAccent. Установите `[accent]` и один раз получите доверенный локальный снимок
+Small вне библиотеки; переиспользуйте CPU-экземпляр. Команду получения см. в
+[инструкции](../llm/lumivox-ttslab/references/preparation.md#prepare-russian-pronunciation).
+`AccentedText` хранит точный
+`.original`, а `.marked` ставит `+` перед ударной гласной и восстанавливает ё.
+Ручные `+` и острые ударения сохраняются. Проверяйте важные чтения и слушайте:
+верная метка не гарантирует правильного произношения.
 
 ## Синтез с локальными весами Silero
 

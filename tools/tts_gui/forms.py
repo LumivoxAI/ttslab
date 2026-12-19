@@ -2,7 +2,28 @@ import math
 import tomllib
 from pathlib import Path
 
+from lumivox_ttslab import PronunciationRule, RussianPronunciation
+from lumivox_ttslab.pronunciation import Stress
+
 from .results import F5_MODELS, DEFAULT_F5_MODEL, Settings, F5Settings, QwenSettings
+
+
+def pronunciation_rules(value: str) -> tuple[PronunciationRule, ...]:
+    rules = []
+    for number, line in enumerate(value.splitlines(), 1):
+        if not line.strip():
+            continue
+        if "=>" not in line:
+            raise ValueError(f"Правило {number}: формат шаблон=>замена")
+        pattern, replacement = (part.strip() for part in line.split("=>", 1))
+        regex = pattern.startswith("re:")
+        if regex:
+            pattern = pattern[3:]
+        if not pattern or not replacement:
+            raise ValueError(f"Правило {number}: шаблон и замена не должны быть пустыми")
+        rules.append(PronunciationRule(pattern, replacement, regex))
+    return tuple(rules)
+
 
 DEFAULT_REFERENCE = "yuliya_gorokhova_v2_short"
 QWEN_MODEL = "model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stress-cf/c16b3af3db3095120efc1ebb73f6522442bcb3b1"
@@ -47,7 +68,10 @@ def f5_settings(
     limit: float | None,
     *,
     normalize_text: bool = True,
-    accent_text: bool = True,
+    stress: Stress = "ruaccent",
+    rules: bool = True,
+    domain: tuple[PronunciationRule, ...] = (),
+    user: tuple[PronunciationRule, ...] = (),
     model: str = DEFAULT_F5_MODEL,
 ) -> F5Settings:
     if not reference or Path(reference).name != reference or reference == "..":
@@ -76,8 +100,8 @@ def f5_settings(
         False,
         int(limit),
         normalize_text,
-        accent_text,
-        model,
+        pronunciation=RussianPronunciation.f5().set(stress=stress, rules=rules, domain=domain, user=user),
+        model=model,
     )
 
 
@@ -111,7 +135,6 @@ def settings(
     ru_voice: str = "xenia",
     en_voice: str = "en_0",
     normalize_text: bool = False,
-    accent_text: bool = False,
     rvc_voice: str | None = None,
     pipeline: bool = False,
     rvc_pitch: float | None = 0,
@@ -119,6 +142,10 @@ def settings(
     rvc_protect: float | None = 0.5,
     rvc_rms_mix_rate: float | None = 1.0,
     rvc_context: bool = True,
+    stress: Stress = "auto",
+    rules: bool = True,
+    domain: tuple[PronunciationRule, ...] = (),
+    user: tuple[PronunciationRule, ...] = (),
 ) -> Settings:
     if not all(isinstance(s, str) for s in (ru, en, device)) or not isinstance(warmup, bool):
         raise ValueError("Проверьте параметры загрузки")
@@ -141,7 +168,12 @@ def settings(
         ru_voice=ru_voice,
         en_voice=en_voice,
         normalize_text=normalize_text or pipeline,
-        accent_text=accent_text and not pipeline,
+        pronunciation=RussianPronunciation.silero().set(
+            stress=stress,
+            rules=rules,
+            domain=domain,
+            user=user,
+        ),
         rvc_voice=rvc_voice,
         pipeline=pipeline,
         rvc_pitch=int(rvc_pitch),

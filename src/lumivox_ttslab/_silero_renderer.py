@@ -5,9 +5,11 @@ from pathlib import Path
 from threading import Event
 from concurrent.futures import CancelledError
 
+from .accent import RussianAccent
 from .silero import EN_VOICES, RU_VOICES, SileroTTS, _phrases
 from ._speech import InputTooLong, UnsupportedText
 from .normalization import RussianNormalizer
+from .pronunciation import Reading, RussianPronunciation
 
 _LETTER = re.compile(r"[A-Za-zА-Яа-яЁё]")
 
@@ -28,20 +30,31 @@ class SileroRenderer:
         device: str,
         ru_voice: str,
         en_voice: str,
+        pronunciation: RussianPronunciation | None = None,
+        accent_path: str | Path | None = None,
+        accent: RussianAccent | None = None,
     ) -> None:
         if ru_voice not in RU_VOICES or en_voice not in EN_VOICES:
             raise ValueError("unknown Silero voice for the selected language")
         self._ru_voice = ru_voice
         self._en_voice = en_voice
         self._normalizer = RussianNormalizer()
-        self._model = SileroTTS(ru_path, english_path=english_path, device=device)
+        self._model = SileroTTS(
+            ru_path,
+            english_path=english_path,
+            device=device,
+            pronunciation=pronunciation,
+            accent_path=accent_path,
+            accent=accent,
+        )
 
     def context_pcm(self) -> bytes:
         return self._model._context_pcm(self._ru_voice)
 
-    def prepare(self, text: str) -> str:
+    def prepare(self, text: str, *, final: bool = True) -> Reading:
         _check_script(text)
-        prepared = self._normalizer.prepare(text).normalized.strip()
+        reading = self._model.prepare(self._normalizer.prepare(text.strip()), final=final)
+        prepared = reading.text
         _check_script(prepared)
         if len(prepared) > self._model._max_chars:
             raise InputTooLong("Prepared Silero segment exceeds the model limit")
@@ -53,9 +66,9 @@ class SileroRenderer:
                 raise UnsupportedText("English Silero voice is not installed")
             if language == "ru" and not re.search("[а-яА-Я]", phrase):
                 raise UnsupportedText("No speakable Russian words")
-        return prepared
+        return reading
 
-    def render(self, prepared: str, cancel: Event) -> bytes:
+    def render(self, prepared: Reading, cancel: Event) -> bytes:
         runs = self._model.synthesize(prepared, ru_voice=self._ru_voice, en_voice=self._en_voice)
         parts: list[bytes] = []
         while not cancel.is_set():

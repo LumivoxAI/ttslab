@@ -95,6 +95,14 @@ def test_stress_and_bounds(engine: Mock) -> None:
         )
 
 
+def test_manual_reference_and_prepared_target(engine: Mock) -> None:
+    engine.text.write_text("Зам+ок.")
+    with make(engine) as tts:
+        list(tts.synthesize(tts.prepare("Всё равно, з+амок.")))
+    assert engine.prepare.call_args.args[-1] == "Замо́к."
+    assert engine.generate_voice_clone_streaming.call_args.kwargs["text"] == "Всё равно, за́мок."
+
+
 def test_phrase_rng_replay_and_failure(engine: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
     from random import Random
 

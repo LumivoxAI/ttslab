@@ -1,7 +1,6 @@
 """Blocking incremental Russian Qwen3-TTS inference with one local ICL voice."""
 
 import gc
-import re
 import math
 import secrets
 from io import BytesIO
@@ -16,7 +15,9 @@ from concurrent.futures import CancelledError
 
 from lumivox_core.logger import Logger
 
-_STRESS = re.compile(r"(?<!\+)\+([аеёиоуыэюя])\u0301?", re.IGNORECASE)
+from .normalization import NormalizedText
+from .pronunciation import Reading, Pronunciation, RussianPronunciation
+
 _MAX_FRAMES = 750  # 60 s at 12.5 Hz
 _PROBE = "Добрый день, чем я могу помочь?"
 _RNG_LOCK = Lock()
@@ -129,12 +130,14 @@ class QwenTTS:
         chunk_size: int = 4,
         non_streaming_mode: bool | None = None,
         generation: QwenGeneration = QwenGeneration(),
+        pronunciation: RussianPronunciation | None = None,
         logger: Logger | None = None,
     ) -> None:
         if not 1 <= max_chars <= 600:
             raise ValueError("max_chars must be between 1 and 600")
         if chunk_size not in (2, 4, 8):
             raise ValueError("chunk_size must be 2, 4 or 8")
+        self._pronunciation = Pronunciation("qwen", pronunciation or RussianPronunciation.qwen())
         self._max_chars = max_chars
         self._chunk_size = chunk_size
         self._mode = non_streaming_mode
@@ -182,10 +185,11 @@ class QwenTTS:
                 self._cancel()
             finally:
                 self._engine = self._prompt = self._reference = None
+                self._pronunciation.close()
                 gc.collect()
 
     def _voice(self, text: str) -> Any:
-        transcript = self._text.read_text(encoding="utf-8").strip()
+        transcript = self.prepare(self._text.read_text(encoding="utf-8")).text.strip()
         if not 1 <= len(transcript) <= 600:
             raise ValueError("reference transcript must contain 1 to 600 characters")
         reference = (self._audio.read_bytes(), transcript)
@@ -233,14 +237,19 @@ class QwenTTS:
         finally:
             stream.close()
 
-    def synthesize(self, text: str, *, generation: QwenGeneration | None = None) -> Generator[bytes]:
+    def prepare(self, text: str | NormalizedText) -> Reading:
+        return self._pronunciation.prepare(text)
+
+    def synthesize(self, text: str | Reading, *, generation: QwenGeneration | None = None) -> Generator[bytes]:
         """Yield mono S16LE with an optional one-phrase profile. Close early; supersession raises CancelledError."""
-        phrase = text.strip()
+        if isinstance(text, str):
+            text = text.strip()
+        if len(text if isinstance(text, str) else text.text.strip()) > self._max_chars:
+            raise ValueError(f"text exceeds {self._max_chars} characters")
+        phrase = self._pronunciation.prepare(text).text.strip()
         if not phrase:
             return
-        if len(phrase) > self._max_chars:
-            raise ValueError(f"text exceeds {self._max_chars} characters")
-        stream = self._decode(_STRESS.sub(r"\1" + "\u0301", phrase), generation or self._generation)
+        stream = self._decode(phrase, generation or self._generation)
         with self._lock:
             if self._engine is None:
                 raise RuntimeError("QwenTTS is closed")

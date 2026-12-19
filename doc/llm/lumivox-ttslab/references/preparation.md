@@ -29,8 +29,38 @@ For Qwen pass a string, not `AccentedText`; see the checkpoint exception below.
 
 ## Prepare Russian pronunciation
 
-Use local [RUAccent Small](https://huggingface.co/ruaccent/accentuator-v2) (MIT)
-without a synthesizer. Download the trusted snapshot once outside the library:
+`RussianPronunciation` applies deterministic selective rules; it is separate from
+number expansion and other normalization. Rules only add stress notation before a
+vowel or `ё`, preserve letters and case, and never infer morphology or resolve
+contextual `е/ё`. Explicit `+`, combining acute and written `ё` win over user,
+domain and system corrections. Within a tier, candidates are ordered leftmost
+first, then by longer match, then declaration order. The built-in system rules
+are deliberately narrow: `сколько и вс+е` before a real ending or dash, and
+`всё равн+о`; there is no global rewrite of `все` or `равно`.
+
+```python
+from lumivox_ttslab import RussianPronunciation, PronunciationRule
+
+pronunciation = RussianPronunciation(
+    stress="auto", rules=True,
+    user=(PronunciationRule("имя", "и+мя"),),
+)
+without_system_rules = pronunciation.set(rules=False)
+assert pronunciation.rules and not without_system_rules.rules
+```
+
+`RussianPronunciation(*, stress="auto"|"none"|"ruaccent", rules=True,
+user=(), domain=())` is immutable; `.set(**changes)` returns a new config.
+`rules` toggles system rules only. `user` and `domain` are tuples of
+`PronunciationRule(pattern, replacement, regex=False)`; literal word/phrase and
+regex rules are case-insensitive, and regex replacements support backreferences.
+Reuse the same config safely. `RussianPronunciation.silero()` recommends auto
+stress with rules; `.f5()` recommends RUAccent with rules; `.qwen()` recommends
+auto with rules disabled. Configuration compiles rules but does not load model
+artifacts.
+
+Install `[accent]` and provide local Small assets at setup; there are no implicit
+downloads. To retrieve the trusted snapshot once outside the library:
 
 ```sh
 uv add '/path/to/ttslab[accent]'
@@ -40,31 +70,19 @@ uvx --from huggingface_hub hf download ruaccent/accentuator-v2 \
   --include 'homograph_small/*' 'stress_small/*' stress_patch.json.gz
 ```
 
-Reuse one CPU instance (`threads=4` by default, positive; optional `logger=`).
-Missing model directories fail locally. Expand numbers and abbreviations first.
+Reuse one CPU `RussianAccent` instance (`threads=4` by default, positive); it
+serializes inference and can be shared by adapters. An adapter constructs and
+owns an accentor created from `accent_path`; an `accent=` instance is borrowed
+and remains caller-owned. Silero accepts `auto`, `none` or `ruaccent`; `none`
+disables native stress and ё processing. F5 accepts the same modes, with both
+`auto` and `ruaccent` using Small and `none` skipping it. Qwen accepts only
+`stress="auto", rules=False` and rejects external stress and custom rules. Do
+not run two full accentors.
 
-```python
-import os
-from lumivox_ttslab.accent import RussianAccent
-
-accent = RussianAccent(os.environ["RUACCENT_DIR"])
-prepared = accent.prepare("Пока я в душе, выключи чайник.")
-assert "д+уше" in prepared.marked and "душе" in prepared.original
-```
-
-`AccentedText` retains the exact original. `.marked` restores ё and uses `+`
-before a stressed vowel. Manual `+` and combining acute marks take precedence.
-For Silero use `[accent,silero]`, set `SILERO_RU` to the local Russian model file and pass the object,
-not `.marked`, to disable native Russian stress, ё and homograph prediction:
-
-```python
-from lumivox_ttslab.silero import SileroTTS
-
-with SileroTTS(os.environ["SILERO_RU"]) as tts:
-    assert next(tts.synthesize(prepared))
-```
-
-The character limit includes marks. Pass the original string to bypass external
-processing. For the supported Qwen checkpoint only, pass `.marked` for conversion
-to combining accents. Do not assume other engines understand `+`. Check the text
-first, then listen: a correct mark does not guarantee correct speech.
+Low-level adapters accept strings and prepare them according to their config;
+`model.prepare(text)` returns a `Reading(original, text, corrections)`. Passing
+that `Reading` to the same adapter's `synthesize` bypasses preparation, as does
+passing legacy `AccentedText` to Silero. F5 prepares reference transcript and
+target consistently. Keep `original` for display and source offsets; the prepared
+string is model input. See [Silero](silero.md), [F5](f5.md), [Qwen](qwen.md) and
+[SpeechPipeline](pipeline.md) for backend-specific setup and ownership.

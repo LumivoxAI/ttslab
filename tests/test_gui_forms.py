@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.tts_gui.forms import settings, f5_settings, load_phrases
+from tools.tts_gui.forms import settings, f5_settings, load_phrases, pronunciation_rules
 
 
 def test_help_without_site_packages() -> None:
@@ -25,7 +25,8 @@ def test_f5_settings_defaults_and_limits(tmp_path: Path) -> None:
         tmp_path / "model/f5/rl_v2/vocab.txt",
         "RL-V2",
     )
-    assert config.normalize_text and config.accent_text
+    assert config.normalize_text
+    assert config.pronunciation.stress == "ruaccent" and config.pronunciation.rules
     for values in (
         (-1, 1.0, 16, 600),
         (2_147_483_648, 1.0, 16, 600),
@@ -40,6 +41,17 @@ def test_f5_settings_defaults_and_limits(tmp_path: Path) -> None:
             f5_settings(tmp_path, "voice", "cuda", *values)
     with pytest.raises(ValueError):
         f5_settings(tmp_path, "../voice", "cuda", 42, 1.0, 32, 600)
+
+
+def test_pronunciation_rules_form_preserves_literal_and_regex_rules() -> None:
+    rules = pronunciation_rules("слово => сл+ово\nre:(два) слова => \\g<1> слова")
+    assert [(rule.pattern, rule.replacement, rule.regex) for rule in rules] == [
+        ("слово", "сл+ово", False),
+        ("(два) слова", "\\g<1> слова", True),
+    ]
+    for value in ("сломано", " => замена", "слово => "):
+        with pytest.raises(ValueError):
+            pronunciation_rules(value)
 
 
 def test_examples_keep_original_text(tmp_path: Path) -> None:
@@ -57,6 +69,7 @@ def test_examples_keep_original_text(tmp_path: Path) -> None:
 def test_draft_limits_and_paths(tmp_path: Path) -> None:
     config = settings(tmp_path, "ru.pt", "", "cuda:1", False, 600.0)
     assert config.ru_path == tmp_path / "ru.pt" and config.english_path is None
+    assert config.pronunciation.stress == "auto" and config.pronunciation.rules
     for limit in (None, 0, 1.9, float("nan"), float("inf"), True, 10001):
         with pytest.raises(ValueError):
             settings(tmp_path, "ru.pt", "", "cpu", True, limit)

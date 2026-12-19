@@ -12,8 +12,10 @@ from concurrent.futures import CancelledError
 
 from .f5 import F5Generation
 from .rvc import RVCVoice, RVCContext
+from .accent import RussianAccent
 from ._speech import Renderer, BusyError, SynthesisError, VoiceConverter
 from ._segments import boundary, prepare_segment
+from .pronunciation import Reading, RussianPronunciation
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +26,7 @@ class Audio:
     sample_rate: int
     start: int
     end: int
+    reading: Reading | None = None
 
 
 class SpeechStream(Iterator[Audio]):
@@ -134,7 +137,7 @@ class SpeechStream(Iterator[Audio]):
                     if self._text is text and not (self._eof or self._overflow or self._cancel.is_set()):
                         self._changed.wait()
                 continue
-            end, prepared = prepare_segment(renderer, text[:end], self._cancel)
+            end, prepared = prepare_segment(renderer, text[:end], self._cancel, final=eof and end == len(text))
             with self._changed:
                 self._check()
                 self._text = self._text[end:]
@@ -144,7 +147,7 @@ class SpeechStream(Iterator[Audio]):
             offset += end
             with self._changed:
                 self._check()
-                self._audio.append(Audio(pcm, renderer.sample_rate, start, offset))
+                self._audio.append(Audio(pcm, renderer.sample_rate, start, offset, prepared))
                 start = offset
                 self._changed.notify_all()
 
@@ -160,10 +163,10 @@ class _ConvertedRenderer:
     def sample_rate(self) -> int:
         return 24000
 
-    def prepare(self, text: str) -> str:
-        return self._renderer.prepare(text)
+    def prepare(self, text: str, *, final: bool = True) -> Reading:
+        return self._renderer.prepare(text, final=final)
 
-    def render(self, prepared: str, cancel: Event) -> bytes:
+    def render(self, prepared: Reading, cancel: Event) -> bytes:
         pcm = self._renderer.render(prepared, cancel)
         if cancel.is_set():
             raise CancelledError
@@ -216,7 +219,9 @@ class SpeechPipeline:
         *,
         reference_audio: str | Path,
         reference_text: str,
-        accent_path: str | Path,
+        pronunciation: RussianPronunciation | None = None,
+        accent_path: str | Path | None = None,
+        accent: RussianAccent | None = None,
         device: str = "cuda",
         generation: F5Generation = F5Generation(),
         max_pending_chars: int = 4096,
@@ -231,6 +236,8 @@ class SpeechPipeline:
             reference_audio=reference_audio,
             reference_text=reference_text,
             accent_path=accent_path,
+            accent=accent,
+            pronunciation=pronunciation,
             device=device,
             generation=generation,
         )
@@ -242,6 +249,9 @@ class SpeechPipeline:
         ru_path: str | Path,
         *,
         english_path: str | Path | None = None,
+        pronunciation: RussianPronunciation | None = None,
+        accent_path: str | Path | None = None,
+        accent: RussianAccent | None = None,
         device: str = "cpu",
         ru_voice: str = "xenia",
         en_voice: str = "en_0",
@@ -253,7 +263,16 @@ class SpeechPipeline:
         """Prepare source speech at setup for native RVC voices unless rvc_context is disabled."""
         from ._silero_renderer import SileroRenderer
 
-        source = SileroRenderer(ru_path, english_path=english_path, device=device, ru_voice=ru_voice, en_voice=en_voice)
+        source = SileroRenderer(
+            ru_path,
+            english_path=english_path,
+            device=device,
+            ru_voice=ru_voice,
+            en_voice=en_voice,
+            pronunciation=pronunciation,
+            accent_path=accent_path,
+            accent=accent,
+        )
         renderer: Renderer = source
         if voice_converter is not None:
             context = None

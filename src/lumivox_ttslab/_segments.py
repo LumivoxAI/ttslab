@@ -5,6 +5,7 @@ from threading import Event
 from concurrent.futures import CancelledError
 
 from ._speech import Renderer, InputTooLong
+from .pronunciation import Reading
 
 _BREAK = re.compile(r"""([.!?…,:;]+)[»”"')\]]*\s+(?=\S)""")
 _SPACE = re.compile(r"(?<=\S)\s+(?=\S)")
@@ -63,7 +64,7 @@ def boundary(text: str, eof: bool, full: str) -> int | None:
     return None
 
 
-def prepare_segment(renderer: Renderer, text: str, cancel: Event) -> tuple[int, str]:
+def prepare_segment(renderer: Renderer, text: str, cancel: Event, *, final: bool) -> tuple[int, Reading]:
     """Reprepare source prefixes, never slice expanded or stressed text."""
     end = len(text)
     cuts: list[int] | None = None
@@ -71,7 +72,7 @@ def prepare_segment(renderer: Renderer, text: str, cancel: Event) -> tuple[int, 
         if cancel.is_set():
             raise CancelledError
         try:
-            return end, renderer.prepare(text[:end].strip())
+            return end, renderer.prepare(text[:end].strip(), final=final and end == len(text))
         except InputTooLong:
             if cuts is None:
                 cuts = _cuts(text)

@@ -83,7 +83,7 @@ uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qw
 
 ## Listening tool
 
-In the Silero panel, «SpeechPipeline · обработка сегментами» compares completed whole-clip inference with the actual `SpeechPipeline.silero()` processing path. Pipeline mode forces normalization on, accentuation off and warmup on, feeds the original text once, and collects full converted segments before playback; it is not realtime. TOML records original-text segment offsets. Configure RVC pitch, index rate, protection and RMS mix in the panel. RVC requires CUDA and the [RVC catalog](index.md#rvc-voice-conversion) at startup. The GUI config key `rvc_context` defaults to `true` and applies only with an RVC voice in both whole-clip and pipeline modes; set `false` to disable generated context. Export converted audio or the 24 kHz source PCM; whole-clip mode remains at native voice rate. Check the four local finalists with `uv run --extra silero --extra normalize --extra rvc --extra rvc-index pytest -m model tests/test_rvc.py`.
+In the Silero panel, «SpeechPipeline · обработка сегментами» compares completed whole-clip inference with the actual `SpeechPipeline.silero()` processing path. Pipeline mode forces normalization and warmup on, retains the chosen pronunciation profile, feeds the original text once, and collects full converted segments before playback; it is not realtime. TOML records original-text segment offsets. Configure RVC pitch, index rate, protection and RMS mix in the panel. RVC requires CUDA and the [RVC catalog](index.md#rvc-voice-conversion) at startup. The GUI config key `rvc_context` defaults to `true` and applies only with an RVC voice in both whole-clip and pipeline modes; set `false` to disable generated context. Export converted audio or the 24 kHz source PCM; whole-clip mode remains at native voice rate. Check the four local finalists with `uv run --extra silero --extra normalize --extra rvc --extra rvc-index pytest -m model tests/test_rvc.py`.
 
 Run `just gui` (or `uv run --extra silero --extra qwen --extra f5 --extra rvc --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
 and open `http://127.0.0.1:8080`. Omit the ONNX `--with` outside the Lumivox workspace.
@@ -99,16 +99,23 @@ Pick Russian and English voices directly on the Silero panel; switching speakers
 reuses loaded weights. «Технические настройки» contains the CPU (default) and
 available CUDA GPU dropdown and file paths. The Silero panel accepts
 limits of 1–10000 trimmed characters (600 by default); audio is limited to 60 s.
-«Нормализовать текст» is available for all engines, «Расставлять ударения и ё» for Silero and F5.
-Both stages default on for F5 and off otherwise. The page remembers each engine's switches
-separately. Loading F5 replaces Qwen and vice versa.
-Click «Обновить предпросмотр» to see «Исходный»,
-«Нормализованный» and «С ударениями» without loading TTS or creating audio/history.
-Only enabled stages run. Missing optional dependencies or accent weights produce
-an explicit preview error, never a fallback. Generation and replay use the same
-stages and snapshot the effective text; Qwen receives normalized text but no
-external stress marks. Install `[normalize]` for NormNorm and `[accent]` plus its
-local RUAccent artifacts for accentuation.
+«Нормализовать текст» is available for all engines. «Ударения» selects `auto`,
+`none` or `ruaccent`; «Правила произношения» toggles only the narrow system rules.
+The «Словари произношения» editor accepts one `word/phrase => replacement` per
+line in the domain or user tier; prefix a regex pattern with `re:`. The settings
+are remembered separately per backend. Qwen allows only automatic stress with
+rules disabled and rejects custom dictionaries; Silero and F5 expose compatible
+options. For Silero `ruaccent` and F5 `auto`/`ruaccent`, local Small assets are
+needed at model setup. Click
+«Обновить предпросмотр» to inspect «Исходный», «Нормализованный»,
+«Эффективное чтение» and «Правки правил» without loading TTS or creating
+audio/history. Missing enabled
+optional dependencies or local assets produce an explicit error, never a fallback.
+Generated output stores the prepared reading and applied corrections for local
+inspection/export; reference transcript contents are not logged. Replay uses the
+same profile. Qwen converts manual `+` marks but receives no external accentor
+output. Install `[normalize]` for NormNorm and `[accent]` with local RUAccent
+assets for `ruaccent` or F5 `auto`.
 
 All three engines load on demand. Silero on CPU needs neither CUDA nor Qwen/F5 artifacts.
 Use the [Qwen prerequisites](index.md#stream-russian-speech-with-qwen3-tts) and the

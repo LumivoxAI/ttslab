@@ -12,9 +12,9 @@ import pytest
 from lumivox_core.logger import Logger
 
 from tools.tts_gui import controller
+from lumivox_ttslab import Reading, RussianPronunciation
 from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.qwen import QwenGeneration
-from lumivox_ttslab.accent import AccentedText
 from lumivox_ttslab.silero import SileroTTS
 from tools.tts_gui.results import Config, Result, Settings, F5Settings, QwenSettings, metadata
 
@@ -25,15 +25,20 @@ class FakeF5:
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         self.closed = False
-        self.calls: list[tuple[str, str, F5Generation]] = []
+        self.calls: list[tuple[str | Reading, str | Reading, F5Generation]] = []
         self.instances.append(self)
+
+    def prepare(self, text: str | object) -> Reading:
+        source = text.normalized if hasattr(text, "normalized") else text
+        original = text.original if hasattr(text, "original") else str(source)
+        return Reading(original, str(source), (), self)
 
     def synthesize(
         self,
-        text: str,
+        text: str | Reading,
         *,
         reference_audio: Path,
-        reference_text: str,
+        reference_text: str | Reading,
         generation: F5Generation,
         cancel: threading.Event | None = None,
     ) -> bytes:
@@ -71,10 +76,15 @@ class FakeSilero:
             self.failures_remaining[self.backend] = remaining - 1
             raise RuntimeError("CUDA out of memory")
         self.closed = False
-        self.calls: list[str | AccentedText] = []
+        self.calls: list[Reading] = []
         self.instances.append(self)
 
-    def synthesize(self, text: str | AccentedText, *, ru_voice: str, en_voice: str) -> Iterator[bytes]:
+    def prepare(self, text: str | object) -> Reading:
+        source = text.normalized if hasattr(text, "normalized") else text
+        original = text.original if hasattr(text, "original") else str(source)
+        return Reading(original, str(source), (), self)
+
+    def synthesize(self, text: Reading, *, ru_voice: str, en_voice: str) -> Iterator[bytes]:
         self.calls.append(text)
         if self.failure_message is not None:
             raise RuntimeError(self.failure_message)
@@ -125,21 +135,23 @@ def test_preview_and_synthesis_share_preparation_without_loading_tts(
     fake_silero: type[FakeSilero], ctl: controller.Controller, settings: Settings
 ) -> None:
     text = "Таймер на 22 минуты."
-    configured = replace(settings, normalize_text=True, accent_text=True)
-    normalized, marked = ctl.prepare(text, normalize=True, accent=True)
-    assert marked and marked.original == text and "две" in normalized and "+" in marked.marked
+    configured = replace(settings, normalize_text=True, pronunciation=RussianPronunciation(stress="ruaccent"))
+    normalized, marked = ctl.prepare(text, normalize=True, pronunciation=configured.pronunciation)
+    assert marked and marked.original == text and "две" in normalized and "+" in marked.text
     assert fake_silero.instances == []
     _, result = run(ctl, "generate", configured, text)
     assert result and result.text == text
-    assert fake_silero.instances[0].calls == [marked]
-    assert tomllib.loads(metadata(result).decode())["text_preparation"] == {
-        "normalize": True,
-        "accent": True,
-        "normalized": normalized,
-        "accented": marked.marked,
-    }
+    assert len(fake_silero.instances[0].calls) == 1
+    assert isinstance(fake_silero.instances[0].calls[0], Reading)
+    assert fake_silero.instances[0].calls[0].text == normalized
+    preparation = tomllib.loads(metadata(result).decode())["text_preparation"]
+    assert preparation["normalize"] is True
+    assert preparation["stress"] == "ruaccent"
+    assert preparation["rules"] is True
+    assert preparation["normalized"] == normalized
+    assert preparation["prepared"] == normalized
     _, raw = run(ctl, "generate", settings, text)
-    assert raw and raw.setup_s is None and fake_silero.instances[0].calls[-1] == text
+    assert raw and fake_silero.instances[-1].calls[-1].text == text
 
 
 @pytest.mark.model
@@ -171,7 +183,10 @@ def test_f5_generation_preserves_prepared_string_and_replay_settings(
     attempt = ctl.claim("gui", "generate", config, "На двери висит зам+ок.", generation)
     result = ctl.execute(attempt)
     assert result is not None and result.generation == generation
-    assert FakeF5.instances[0].calls == [("На двер+и вис+ит зам+ок.", "Т+аймер на две мин+уты.", generation)]
+    assert isinstance(FakeF5.instances[0].calls[0][0], Reading)
+    assert FakeF5.instances[0].calls[0][0].text == "На двери висит зам+ок."
+    assert isinstance(FakeF5.instances[0].calls[0][1], Reading)
+    assert FakeF5.instances[0].calls[0][1].text == "Таймер на две минуты."
     assert "минут" not in metadata(result).decode() and str(config.reference) not in metadata(result).decode()
     assert tomllib.loads(metadata(result).decode())["generation"] == {"seed": 17, "speed": 1.2, "steps": 24}
     ctl.shutdown()
@@ -201,7 +216,7 @@ def test_qwen_and_f5_are_mutually_evicted(tmp_path: Path, monkeypatch: pytest.Mo
     )
     qwen = QwenSettings(qwen_model, reference, device="cuda:0", warmup=False)
     f5 = F5Settings(
-        tmp_path / "f5.pt", tmp_path / "vocab.txt", tmp_path / "vocos", reference, "cuda:0", False, 600, False, False
+        tmp_path / "f5.pt", tmp_path / "vocab.txt", tmp_path / "vocos", reference, "cuda:0", normalize_text=False
     )
     for path in (f5.checkpoint, f5.vocab, f5.vocos / "config.yaml", f5.vocos / "pytorch_model.bin"):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -237,7 +252,7 @@ def test_f5_missing_local_artifact_is_reported_without_loading(tmp_path: Path, m
 def test_preview_reports_missing_accent_weights(tmp_path: Path) -> None:
     ctl = controller.Controller(Mock(spec=Logger), tmp_path)
     with pytest.raises(RuntimeError, match="локальные веса RUAccent Small"):
-        ctl.prepare("Исходный", normalize=False, accent=True)
+        ctl.prepare("Исходный", normalize=False, pronunciation=RussianPronunciation(stress="ruaccent"))
 
 
 def test_model_reused_for_preload_and_generation(
@@ -248,7 +263,8 @@ def test_model_reused_for_preload_and_generation(
     _, result = run(ctl, "generate", settings, "Привет")
     assert result is not None
     assert len(fake_silero.instances) == 1
-    assert fake_silero.instances[0].calls == ["Привет"]
+    assert isinstance(fake_silero.instances[0].calls[0], Reading)
+    assert fake_silero.instances[0].calls[0].text == "Привет"
     assert ctl.snapshot().loaded == (settings,)
 
     run(ctl, "unload", settings)
@@ -462,7 +478,12 @@ def test_qwen_stream_lifecycle(ctl: controller.Controller, tmp_path: Path, monke
         def __init__(self, path: Path, **options: object) -> None:
             events.append(f"load {options['chunk_size']}")
 
-        def synthesize(self, text: str, *, generation: QwenGeneration | None = None) -> Iterator[bytes]:
+        def prepare(self, text: str | object) -> Reading:
+            source = text.normalized if hasattr(text, "normalized") else text
+            original = text.original if hasattr(text, "original") else str(source)
+            return Reading(original, str(source), (), self)
+
+        def synthesize(self, text: str | Reading, *, generation: QwenGeneration | None = None) -> Iterator[bytes]:
             if generation is not None:
                 events.append(f"synthesize {generation.seed}")
             try:

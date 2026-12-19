@@ -94,22 +94,20 @@ including reference) and returns complete mono S16LE PCM at 24 kHz. This is not 
 ```python
 from pathlib import Path
 from lumivox_ttslab.f5 import F5Generation, F5TTS
-from lumivox_ttslab.accent import RussianAccent
-from lumivox_ttslab.normalization import RussianNormalizer
+from lumivox_ttslab import RussianPronunciation
 
 root = Path("/local/data")
-normalizer = RussianNormalizer()
-accent = RussianAccent(root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a")
-def prepare(text: str) -> str:
-    return accent.prepare(normalizer.prepare(text)).marked
+pronunciation = RussianPronunciation.f5()
 with F5TTS(root / "model/f5/sft_256k/espeech_tts_256k.pt",
            root / "model/f5/sft_256k/vocab.txt",
            root / "model/vocos/vocos-mel-24khz",
-           device="cuda") as tts:
+           device="cuda", pronunciation=pronunciation,
+           accent_path=root / "model/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a") as tts:
+    reading = tts.prepare("Скажи з+амок.")
     pcm = tts.synthesize(
-        prepare("Скажи з+амок."),
+        reading,
         reference_audio=root / "reference/my-voice/data.wav",
-        reference_text=prepare((root / "reference/my-voice/data.lab").read_text(encoding="utf-8")),
+        reference_text=(root / "reference/my-voice/data.lab").read_text(encoding="utf-8"),
         generation=F5Generation(seed=42, speed=1.0, steps=16),
     )
     assert tts.sample_rate == 24000 and pcm and len(pcm) % 2 == 0
@@ -118,18 +116,23 @@ with F5TTS(root / "model/f5/sft_256k/espeech_tts_256k.pt",
 For RL-V2 instead, use `model/f5/rl_v2/espeech_tts_podcaster.pt` and
 `model/f5/rl_v2/vocab.txt` in the same constructor.
 
-`F5TTS(checkpoint, vocab, vocos, *, device="cuda", logger=None)` takes explicit
-`str` or `Path` files for checkpoint and vocabulary, and a Vocos directory
-containing `config.yaml` and `pytorch_model.bin`. Use `cuda` or `cuda:N`; there is no CPU fallback.
+`F5TTS(checkpoint, vocab, vocos, *, device="cuda", pronunciation=None,
+accent_path=None, accent=None, logger=None)` takes explicit `str` or `Path` files
+for checkpoint and vocabulary, and a Vocos directory containing `config.yaml` and
+`pytorch_model.bin`. Use `cuda` or `cuda:N`; there is no CPU fallback. Omitting
+`pronunciation` uses `RussianPronunciation.f5()`. `auto` and `ruaccent` require
+exactly one local `accent_path` or shared `RussianAccent`; other modes reject either.
 `F5Generation` is immutable. Both models default to `seed=42`, `speed=1.0`,
 `steps=16` in the API and GUI. Supported ranges are seed 0–2147483647,
 speed 0.3–2 and steps 4–64. `synthesize` accepts `cancel` as a
 `threading.Event`; cancellation raises `concurrent.futures.CancelledError`
 between Euler steps. Use `close()` or a context manager to release resources.
-Keep manual `+` stress marks in text. For each of the target and reference
-transcript, call `RussianNormalizer.prepare` followed by `RussianAccent.prepare`
-when using the optional text stages; pass each `.marked` string to F5 in its
-corresponding argument and retain `.original` separately.
+F5 applies its pronunciation config to strings and accepts `Reading` from
+`tts.prepare()` for either the target or `reference_text`, bypassing repeated
+preparation. Keep manual `+` and acute marks;
+normalization is separate, so call `RussianNormalizer.prepare` only when number
+expansion or other normalization is desired. Target and reference are prepared
+consistently by the adapter.
 
 ## RVC voice conversion
 
@@ -176,11 +179,12 @@ with SpeechPipeline.f5(
 ```
 
 `SpeechPipeline.f5(checkpoint, vocab, vocos, *, reference_audio, reference_text,
-accent_path, device="cuda", generation=F5Generation(),
-max_pending_chars=4096, max_pending_audio=2)` and
+pronunciation=None, accent_path=None, accent=None, device="cuda",
+generation=F5Generation(), max_pending_chars=4096, max_pending_audio=2)` and
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
-ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
-max_pending_audio=2, voice_converter=None, rvc_context=True)` accept `str` or `Path`. `rvc_context` applies only to native RVC voices: it generates and reuses ContentVec context for the Silero segments, using the configured Russian voice for context even on English segments. Set `False` to disable; generic converters are unchanged. Use `[f5,normalize,accent]` or
+ru_voice="xenia", en_voice="en_0", pronunciation=None, accent_path=None,
+accent=None, max_pending_chars=4096, max_pending_audio=2,
+voice_converter=None, rvc_context=True)` accept `str` or `Path`. `rvc_context` applies only to native RVC voices: it generates and reuses ContentVec context for the Silero segments, using the configured Russian voice for context even on English segments. Set `False` to disable; generic converters are unchanged. Use `[f5,normalize,accent]` or
 `[silero,normalize]` respectively. `pipe.sample_rate` is read-only.
 `pipe.stream(speculative=False)` creates a single active stream. `push_text(str)`
 accepts arbitrary fragments (including whitespace); right context is preserved
@@ -355,45 +359,62 @@ to preview each stage without loading a synthesizer.
 
 ## Prepare Russian pronunciation
 
-Use local [RUAccent Small](https://huggingface.co/ruaccent/accentuator-v2) (MIT)
-without a synthesizer. Download the trusted snapshot once outside the library:
-
-```sh
-uv add '/path/to/ttslab[accent]'
-export RUACCENT_DIR=/path/to/local/ruaccent/570b67d7dd5f76feeccaee992aada4b3cd7aac3a
-uvx --from huggingface_hub hf download ruaccent/accentuator-v2 \
-  --revision 570b67d7dd5f76feeccaee992aada4b3cd7aac3a --local-dir "$RUACCENT_DIR" \
-  --include 'homograph_small/*' 'stress_small/*' stress_patch.json.gz
-```
-
-Reuse one CPU instance (`threads=4` by default, positive; optional `logger=`).
-Missing model directories fail locally. Expand numbers and abbreviations first.
+`RussianPronunciation` provides selective pronunciation corrections independently
+of number expansion and other normalization. Rules only add stress notation before
+a vowel or `ё`, preserve letters and case, and do not infer morphology or resolve
+contextual `е/ё`. Explicit `+`, combining acute and written `ё` take precedence
+over user, domain and system rules. Within each tier, conflicts resolve leftmost
+first, then by longest match, then declaration order. The narrow system defaults
+correct `сколько и все` only before a real ending or dash, and `всё равно`; there
+is no global rewrite of `все` or `равно`.
 
 ```python
-import os
-from lumivox_ttslab.accent import RussianAccent
+from lumivox_ttslab import RussianPronunciation, PronunciationRule
 
-accent = RussianAccent(os.environ["RUACCENT_DIR"])
-prepared = accent.prepare("Пока я в душе, выключи чайник.")
-assert "д+уше" in prepared.marked and "душе" in prepared.original
+config = RussianPronunciation(
+    stress="auto", rules=True,
+    user=(PronunciationRule("имя", "и+мя"),),
+)
+without_system_rules = config.set(rules=False)
+assert config.rules and not without_system_rules.rules
 ```
 
-`AccentedText` retains the exact original. `.marked` restores ё and uses `+`
-before a stressed vowel. Manual `+` and combining acute marks take precedence.
-For Silero use `[accent,silero]`, set `SILERO_RU` as below and pass the object,
-not `.marked`, to disable native Russian stress, ё and homograph prediction:
+`RussianPronunciation`, `PronunciationRule` and `Reading` are exported from
+`lumivox_ttslab`. `RussianPronunciation(*, stress="auto"|"none"|"ruaccent",
+rules=True, user=(), domain=())` is frozen. `.set(**changes)` returns a new config and
+`rules` toggles system rules only. Each dictionary is a tuple of
+`PronunciationRule(pattern, replacement, regex=False)`: literals match a word or
+phrase, regex supports backreferences, and both are case-insensitive. Rule
+compilation needs no model artifacts. Recommendations are
+`RussianPronunciation.silero()` (`auto`, rules on), `.f5()` (`ruaccent`, rules
+on) and `.qwen()` (`auto`, rules off).
 
-```python
-from lumivox_ttslab.silero import SileroTTS
+Silero supports `auto`, `none` and `ruaccent`; `none` disables native stress and
+ё handling. F5 supports `auto`, `none` and `ruaccent`; both `auto` and `ruaccent`
+use RUAccent Small, while `none` skips it. Qwen accepts only `auto` with rules
+disabled and rejects custom rules or explicit external stress. Do not run two
+full accentors. Install `[accent]` and supply either a local `accent_path` or a
+shared `RussianAccent` object for Silero `ruaccent` or F5 `auto`/`ruaccent`;
+provide exactly one, and neither is accepted when unused.
 
-with SileroTTS(os.environ["SILERO_RU"]) as tts:
-    assert next(tts.synthesize(prepared))
-```
+Omitting `pronunciation=` on model constructors or `SpeechPipeline.silero()` /
+`.f5()` selects that backend's recommendation; `QwenTTS` also accepts it. The low-level adapter `prepare(text)` returns `Reading(original, text, corrections)`;
+for example, `reading = tts.prepare("Это имя.")` applies the configured rules.
+Synthesis accepts either a string (prepared using its config) or a `Reading`
+(already prepared; bypasses preparation). Silero additionally accepts legacy
+`AccentedText` as prepared input. F5 applies the same preparation to target and
+reference transcript. Keep `Reading.original` for display and source offsets;
+only its prepared text goes to the model. Pipelines expose each segment's actual
+reading as `Audio.reading`; reference transcripts are not logged.
 
-The character limit includes marks. Pass the original string to bypass external
-processing. For the supported Qwen checkpoint only, pass `.marked` for conversion
-to combining accents. Do not assume other engines understand `+`. Check the text
-first, then listen: a correct mark does not guarantee correct speech.
+Standalone `RussianAccent` remains available for applications that need direct
+RUAccent output. Install `[accent]` and download the trusted local Small snapshot
+once outside the library; reuse a CPU instance. See the
+[full artifact command](../llm/lumivox-ttslab/references/preparation.md#prepare-russian-pronunciation).
+`AccentedText` retains exact `.original` and
+`.marked` uses `+` before a stressed vowel and restores ё. Manual `+` and acute
+marks take precedence. Review important readings and listen; a correct mark does
+not guarantee correct speech.
 
 ## Synthesize with local Silero weights
 

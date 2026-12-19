@@ -18,9 +18,9 @@ transcripts, derived voice data and synthesized audio local and out of releases.
 - **Complete Russian text, incremental PCM:** [Qwen3-TTS](references/qwen.md) streams blocks on a BF16-capable NVIDIA GPU. Use this guide for reference setup, cancellation and reproducible generation.
 - **Voice conversion:** [RVC](references/rvc.md) on CUDA for completed PCM or as `voice_converter=` on `SpeechPipeline.silero()` only. Native RVC voices use generated ContentVec context by default in Silero pipelines; standalone contexts can be prepared from at least 8 seconds of complete mono PCM and reused in memory.
 
-- **Text only or preprocessing:** [NormNorm and RUAccent](references/preparation.md) cover number expansion, stress, ё and backend-specific input types. Keep the written original.
+- **Text only or preprocessing:** [NormNorm and Russian pronunciation](references/preparation.md) cover number expansion, deterministic user/domain/system stress corrections and backend-specific input types. Read this guide before selecting `RussianPronunciation` or preparing text; keep the written original.
 - **Finished PCM:** [write WAV](references/wav.md) without a model or [measure and match loudness](references/loudness.md). Never buffer a live reply for loudness matching.
-- **Checkout only:** [browser comparison](references/gui.md) needs the selected engine’s assets and any enabled preparation stages. The Silero panel can compare whole-clip inference with completed, non-realtime `SpeechPipeline.silero()` output, including RVC controls and source PCM export. For a [private blind study](references/parity.md), use the Qwen guide only when rendering fresh pairs.
+- **Checkout only:** [browser comparison](references/gui.md) needs the selected engine’s assets and enabled preparation stages. It exposes the effective pronunciation profile, preview, prepared reading and corrections without putting private text in logs; the Silero panel also compares whole-clip inference with completed, non-realtime `SpeechPipeline.silero()` output, including RVC controls and source PCM export. For a [private blind study](references/parity.md), use the Qwen guide only when rendering fresh pairs.
 
 ## Integration boundary
 

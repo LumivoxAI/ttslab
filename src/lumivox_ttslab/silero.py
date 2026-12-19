@@ -12,7 +12,9 @@ from collections.abc import Callable, Iterator
 
 from lumivox_core.logger import Logger
 
-from .accent import AccentedText
+from .accent import AccentedText, RussianAccent
+from .normalization import NormalizedText
+from .pronunciation import Reading, Pronunciation, RussianPronunciation
 
 if TYPE_CHECKING:
     import torch
@@ -108,10 +110,16 @@ class SileroTTS:
         device: str = "cpu",
         warmup: bool = True,
         max_chars: int = 600,
+        pronunciation: RussianPronunciation | None = None,
+        accent_path: str | Path | None = None,
+        accent: RussianAccent | None = None,
         logger: Logger | None = None,
     ) -> None:
         if max_chars < 1:
             raise ValueError("max_chars must be positive")
+        self._pronunciation = Pronunciation(
+            "silero", pronunciation or RussianPronunciation.silero(), accent_path, accent
+        )
         self._max_chars = max_chars
         self._cuda = device != "cpu"
         self._lock = Lock()
@@ -160,6 +168,7 @@ class SileroTTS:
     def close(self) -> None:
         """Wait for the active run and release both packages. Repeated calls are safe."""
         with self._lock:
+            self._pronunciation.close()
             if self._russian is None:
                 return
             self._russian = self._english = None
@@ -208,8 +217,11 @@ class SileroTTS:
             pcm: bytes = audio.mul_(32767).clamp_(-32768, 32767).short().cpu().numpy().tobytes()
             return pcm
 
+    def prepare(self, text: str | NormalizedText, *, final: bool = True) -> Reading:
+        return self._pronunciation.prepare(text, final=final)
+
     def synthesize(
-        self, text: str | AccentedText, *, ru_voice: str = "xenia", en_voice: str = "en_0"
+        self, text: str | AccentedText | Reading, *, ru_voice: str = "xenia", en_voice: str = "en_0"
     ) -> Iterator[bytes]:
         """Yield mono S16LE per script run. AccentedText replaces native Russian stress and ё prediction."""
         if ru_voice not in RU_VOICES or en_voice not in EN_VOICES:
@@ -217,7 +229,7 @@ class SileroTTS:
         if isinstance(text, AccentedText):
             text, prepared = text.marked.strip(), True
         else:
-            text, prepared = text.strip(), False
+            text, prepared = self._pronunciation.prepare(text).text.strip(), not self._pronunciation.native
         if not text:
             return
         if len(text) > self._max_chars:

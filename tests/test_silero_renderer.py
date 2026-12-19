@@ -36,7 +36,7 @@ def renderer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[SileroRen
 
 def test_prepare_strips_and_rejects_empty(renderer: tuple[SileroRenderer, FakeVoice, FakeVoice]) -> None:
     instance, _, _ = renderer
-    assert instance.prepare("  Привет.  ") == "Привет."
+    assert instance.prepare("  Привет.  ").text == "Привет."
     with pytest.raises(UnsupportedText):
         instance.prepare("  ")
 
@@ -45,7 +45,7 @@ def test_render_routes_mixed_script_runs_and_joins_pcm(
     renderer: tuple[SileroRenderer, FakeVoice, FakeVoice],
 ) -> None:
     instance, russian, english = renderer
-    pcm = instance.render("Привет, hello! Пока.", Event())
+    pcm = instance.render(instance.prepare("Привет, hello! Пока."), Event())
     assert len(pcm) == 12
     assert [call[1] for call in russian.calls] == ["xenia", "xenia"]
     assert [call[1] for call in english.calls] == ["en_0"]
@@ -65,7 +65,7 @@ def test_render_checks_cancellation_between_script_runs(
 
     russian.apply_tts = cancel_after_first_call  # type: ignore[method-assign]
     with pytest.raises(CancelledError):
-        instance.render("Привет hello", cancel)
+        instance.render(instance.prepare("Привет hello"), cancel)
     assert len(russian.calls) == 1
     assert english.calls == []
 
@@ -89,5 +89,5 @@ def test_render_checks_cancellation_before_model_call(
     cancel = Event()
     cancel.set()
     with pytest.raises(CancelledError):
-        instance.render("Привет.", cancel)
+        instance.render(instance.prepare("Привет."), cancel)
     assert russian.calls == []

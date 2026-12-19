@@ -33,11 +33,22 @@ with SpeechPipeline.f5(
 ```
 
 `SpeechPipeline.f5(checkpoint, vocab, vocos, *, reference_audio, reference_text,
-accent_path, device="cuda", generation=F5Generation(),
-max_pending_chars=4096, max_pending_audio=2)` and
+pronunciation=None, accent_path=None, accent=None, device="cuda",
+generation=F5Generation(), max_pending_chars=4096, max_pending_audio=2)` and
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
-ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
-max_pending_audio=2, voice_converter=None, rvc_context=True)` accept `str | Path`. `rvc_context` applies only when `voice_converter` is a native `RVCVoice`: it prepares reusable ContentVec context from the initial Silero speech and applies it to all converted segments. The configured Russian voice is used for context generation regardless of segment language; only Russian xenia has listening evidence. `False` disables context. Generic converters retain their existing behavior. `pipe.sample_rate` is read-only.
+ru_voice="xenia", en_voice="en_0", pronunciation=None, accent_path=None,
+accent=None, max_pending_chars=4096, max_pending_audio=2,
+voice_converter=None, rvc_context=True)` accept `str | Path`. Omitted pronunciation
+uses the backend recommendation. For F5, an accent path or shared `RussianAccent`
+is required for `stress="auto"` or `"ruaccent"`; for Silero it is required only
+for `"ruaccent"`. `accent_path` and `accent` cannot both be set.
+`Audio.reading` contains the actual prepared `Reading` for each output segment;
+there is no reference transcript logging. `rvc_context` applies only when
+`voice_converter` is a native `RVCVoice`: it prepares reusable ContentVec context
+from the initial Silero speech and applies it to all converted segments. The
+configured Russian voice is used for context generation regardless of segment
+language; only Russian xenia has listening evidence. `False` disables context.
+Generic converters retain their existing behavior. `pipe.sample_rate` is read-only.
 `pipe.stream(speculative=False)` creates the one active stream. `push_text(str)`
 accepts arbitrary fragments; preparation waits for sufficient right context.
 `end_input()` marks EOF; empty or whitespace-only input is normal EOF.

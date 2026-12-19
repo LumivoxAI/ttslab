@@ -13,7 +13,14 @@ from importlib.metadata import version
 
 import tomli_w
 
-from lumivox_ttslab import NormalizationResult, write_wav, measure_loudness, normalize_loudness
+from lumivox_ttslab import (
+    Reading,
+    NormalizationResult,
+    RussianPronunciation,
+    write_wav,
+    measure_loudness,
+    normalize_loudness,
+)
 from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
@@ -40,7 +47,6 @@ class Settings:
     ru_voice: str = "xenia"
     en_voice: str = "en_0"
     normalize_text: bool = False
-    accent_text: bool = False
     rvc_voice: str | None = None
     pipeline: bool = False
     rvc_pitch: int = 0
@@ -48,6 +54,7 @@ class Settings:
     rvc_protect: float = 0.5
     rvc_rms_mix_rate: float = 1.0
     rvc_context: bool = True
+    pronunciation: RussianPronunciation = field(default_factory=RussianPronunciation.silero)
 
     def __post_init__(self) -> None:
         if self.ru_voice not in RU_VOICES or self.en_voice not in EN_VOICES:
@@ -60,8 +67,10 @@ class Settings:
             raise ValueError("Устройство (device): cpu, cuda или cuda:N")
         if not isinstance(self.warmup, bool):
             raise TypeError("warmup must be a bool")
-        if not isinstance(self.normalize_text, bool) or not isinstance(self.accent_text, bool):
+        if not isinstance(self.normalize_text, bool):
             raise TypeError("text preparation switches must be bools")
+        if not isinstance(self.pronunciation, RussianPronunciation):
+            raise TypeError("pronunciation must be RussianPronunciation")
         if not isinstance(self.rvc_context, bool):
             raise TypeError("rvc_context must be a bool")
         if self.rvc_voice is not None and (not isinstance(self.rvc_voice, str) or not self.rvc_voice.strip()):
@@ -91,6 +100,7 @@ class QwenSettings:
     max_chars: int = 600
     device: str = "cuda"
     normalize_text: bool = False
+    pronunciation: RussianPronunciation = field(default_factory=RussianPronunciation.qwen)
     backend = "Qwen"
 
     def __post_init__(self) -> None:
@@ -100,6 +110,8 @@ class QwenSettings:
             raise ValueError("Лимит Qwen — от 1 до 600 знаков")
         if not isinstance(self.normalize_text, bool):
             raise TypeError("normalize_text must be a bool")
+        if self.pronunciation != RussianPronunciation.qwen():
+            raise ValueError("Qwen uses automatic pronunciation without external rules")
 
     @property
     def conditioning(self) -> str:
@@ -116,8 +128,8 @@ class F5Settings:
     warmup: bool = False
     max_chars: int = 600
     normalize_text: bool = True
-    accent_text: bool = True
     model: str = DEFAULT_F5_MODEL
+    pronunciation: RussianPronunciation = field(default_factory=RussianPronunciation.f5)
     backend = "F5"
 
     def __post_init__(self) -> None:
@@ -127,12 +139,10 @@ class F5Settings:
             raise ValueError("Устройство F5: cuda или cuda:N")
         if self.model not in F5_MODELS:
             raise ValueError("Выберите модель F5")
-        if (
-            not isinstance(self.warmup, bool)
-            or not isinstance(self.normalize_text, bool)
-            or not isinstance(self.accent_text, bool)
-        ):
+        if not isinstance(self.warmup, bool) or not isinstance(self.normalize_text, bool):
             raise TypeError("F5 switches must be bools")
+        if not isinstance(self.pronunciation, RussianPronunciation):
+            raise TypeError("pronunciation must be RussianPronunciation")
         if isinstance(self.max_chars, bool) or not isinstance(self.max_chars, int) or not 1 <= self.max_chars <= 600:
             raise ValueError("Лимит F5 — от 1 до 600 символов")
 
@@ -156,7 +166,8 @@ class Result:
     stem: str = field(default_factory=lambda: f"tts-{time.time_ns()}-{uuid.uuid4().hex[:8]}")
     generation: QwenGeneration | F5Generation | None = None
     normalized_text: str | None = None
-    accented_text: str | None = None
+    reading: Reading | None = field(default=None, repr=False)
+    segment_readings: tuple[Reading | None, ...] = field(default=(), repr=False)
     segments: tuple[tuple[int, int], ...] = ()
     source_pcm: bytes | None = field(default=None, repr=False)
 
@@ -192,6 +203,12 @@ def wav(result: Result, pcm: bytes | None = None, *, source: bool = False) -> by
         return named.read()
 
 
+def _reading_fields(reading: Reading | None) -> dict[str, object]:
+    if reading is None:
+        return {}
+    return {"prepared": reading.text, "corrections": [list(pair) for pair in reading.corrections]}
+
+
 def metadata(result: Result) -> bytes:
     """Serialize the exact immutable run snapshot as readable UTF-8 TOML."""
     level = result.lufs
@@ -201,9 +218,12 @@ def metadata(result: Result) -> bytes:
         "backend": result.settings.backend,
         "text_preparation": {
             "normalize": result.settings.normalize_text,
-            "accent": result.settings.accent_text if isinstance(result.settings, (Settings, F5Settings)) else False,
+            "stress": result.settings.pronunciation.stress,
+            "rules": result.settings.pronunciation.rules,
+            "domain_rules": len(result.settings.pronunciation.domain),
+            "user_rules": len(result.settings.pronunciation.user),
             **({"normalized": result.normalized_text} if result.normalized_text is not None else {}),
-            **({"accented": result.accented_text} if result.accented_text is not None else {}),
+            **_reading_fields(result.reading),
         },
         "ttslab_version": _VERSION,
         "first_pcm_s": result.first_pcm_s,
@@ -252,7 +272,14 @@ def metadata(result: Result) -> bytes:
         document["english_loaded"] = result.english_loaded
         document["settings"]["pipeline"] = config.pipeline
         if result.segments:
-            document["segments"] = [{"start": start, "end": end} for start, end in result.segments]
+            document["segments"] = [
+                {
+                    "start": start,
+                    "end": end,
+                    **_reading_fields(result.segment_readings[i] if result.segment_readings else None),
+                }
+                for i, (start, end) in enumerate(result.segments)
+            ]
         if config.rvc_voice:
             document["settings"].update(
                 rvc_voice=config.rvc_voice,
@@ -268,13 +295,24 @@ def metadata(result: Result) -> bytes:
         document["model"] = {
             "ru": "v5_6_ru.pt",
             "ru_voice": config.ru_voice,
-            "external_preprocessing": config.normalize_text or config.accent_text,
-            "native_ru_stress_yo_homographs": not config.accent_text,
+            "native_ru_stress_yo_homographs": config.pronunciation.stress == "auto",
         }
         if result.english_loaded:
             document["model"].update(en="v3_en.pt", en_voice=config.en_voice)
         else:
             document["settings"]["requested_en_voice"] = config.en_voice
+    document["settings"]["pronunciation"] = {
+        "stress": config.pronunciation.stress,
+        "rules": config.pronunciation.rules,
+        "domain": [
+            {"pattern": rule.pattern, "replacement": rule.replacement, "regex": rule.regex}
+            for rule in config.pronunciation.domain
+        ],
+        "user": [
+            {"pattern": rule.pattern, "replacement": rule.replacement, "regex": rule.regex}
+            for rule in config.pronunciation.user
+        ],
+    }
     if level is not None:
         document["lufs"] = level
     if result.setup_s is not None:

@@ -7,6 +7,7 @@ from concurrent.futures import CancelledError
 
 import pytest
 
+from lumivox_ttslab import RussianPronunciation
 from lumivox_ttslab.f5 import F5TTS, F5Generation
 from lumivox_ttslab.accent import RussianAccent
 from lumivox_ttslab.normalization import RussianNormalizer
@@ -50,7 +51,12 @@ def test_russian_replay_and_stress(filename: str, sha256: str) -> None:
 
     transcript = prepare((REF / "data.lab").read_text())
     cancel = Event()
-    with F5TTS(checkpoint, checkpoint.parent / "vocab.txt", VOCOS) as model:
+    with F5TTS(
+        checkpoint,
+        checkpoint.parent / "vocab.txt",
+        VOCOS,
+        pronunciation=RussianPronunciation(stress="none", rules=False),
+    ) as model:
 
         def render(text: str, generation: F5Generation = F5Generation()) -> bytes:
             return model.synthesize(

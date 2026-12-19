@@ -10,12 +10,14 @@ three backends and can compare whole-clip Silero with the real speech pipeline;
 see [development](doc/en/development.md#listening-tool).
 
 The optional `[normalize]` extra adds [Russian text normalization](doc/en/index.md#normalize-russian-text)
-before accentuation. Its [NormNorm 0.2.1](https://github.com/usunrise88/NormNorm)
+before pronunciation. Its [NormNorm 0.2.1](https://github.com/usunrise88/NormNorm)
 Linux x86_64 wheel requires glibc 2.34+;
-no weights are needed or downloaded. `[accent]` marks Russian stress and restores
-ё with local RUAccent Small on CPU. Both stages are independently optional; keep
-the written original and pass the prepared result to Silero to avoid duplicate
-native processing.
+no weights are needed or downloaded. `[accent]` adds local RUAccent Small on CPU.
+`RussianPronunciation` offers backend-compatible automatic stress, selective
+user/domain/system rules and immutable per-call preparation; see the
+[pronunciation guide](doc/en/index.md#prepare-russian-pronunciation). Keep the
+written original and pass a `Reading` from the same adapter to avoid duplicate
+preparation.
 
 The optional `[loudness]` extra provides `measure_loudness` and
 `normalize_loudness` for complete mono S16LE recordings without a model.
@@ -31,7 +33,8 @@ uv run python -c 'from lumivox_ttslab import write_wav; write_wav("silence.wav",
 
 Run `just gui` to [compare Silero, CUDA Qwen and CUDA F5](doc/en/development.md#listening-tool)
 in a browser at `http://127.0.0.1:8080`. Stop with Ctrl+C. The Russian UI, NiceGUI and TOML writer
-are development-only; the library does not play audio.
+are development-only; the library does not play audio. The interface previews the
+selected pronunciation profile, prepared readings and applied corrections locally.
 For a local blind listening session, see the [Qwen Parity A/B test](doc/en/development.md#blind-parity-test).
 Silero switches among five Russian and 118 English speakers without reloading weights.
 The same choices are available per request via `tts.synthesize(text, ru_voice="aidar", en_voice="en_7")`.
