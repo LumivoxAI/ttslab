@@ -17,7 +17,16 @@ from concurrent.futures import CancelledError
 from lumivox_core.logger import Logger
 
 if TYPE_CHECKING:
+    import torch
+
     from ._rvc import Model
+
+
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
+class RVCContext:
+    """Prepared source speech, reusable across target voices on the same CUDA device."""
+
+    _samples: torch.Tensor
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,12 +142,24 @@ class RVCVoice:
         self._owner = owner
         self._model: Model | None = model
 
+    def prepare_context(self, pcm: bytes, *, sample_rate: int) -> RVCContext:
+        """Prepare the first eight seconds of a mono S16LE recording for ContentVec only."""
+        if type(sample_rate) is not int or sample_rate <= 0:
+            raise ValueError("Expected a positive integer sample rate")
+        if len(pcm) % 2 or len(pcm) < 16 * sample_rate:
+            raise ValueError("Expected at least 8 seconds of complete mono S16LE context frames")
+        with self._owner._lock:
+            if self._model is None or self._owner._engine is None:
+                raise RuntimeError("RVCVoice is closed")
+            return RVCContext(self._owner._engine.prepare_context(pcm, sample_rate))
+
     def convert(
         self,
         pcm: bytes,
         *,
         sample_rate: int,
         output_sample_rate: int | None = None,
+        context: RVCContext | None = None,
         cancelled: Callable[[], bool] | None = None,
     ) -> ConvertedAudio:
         """Convert one complete phrase, returning the native rate unless overridden."""
@@ -157,7 +178,11 @@ class RVCVoice:
             if self._model is None or self._owner._engine is None:
                 raise RuntimeError("RVCVoice is closed")
             checkpoint()
-            result = self._owner._engine.convert(self._model, pcm, sample_rate, rate, checkpoint)
+            engine = self._owner._engine
+            samples = context._samples if context is not None else None
+            if samples is not None and samples.device != engine.device:
+                raise ValueError("Context and RVC voice must use the same CUDA device")
+            result = engine.convert(self._model, pcm, sample_rate, rate, checkpoint, samples)
             checkpoint()
             return ConvertedAudio(result, rate)
 

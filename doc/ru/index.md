@@ -137,7 +137,7 @@ speed 0.3–2 и steps 4–64. `synthesize` принимает `cancel` типа
 
 Установите `uv add '/path/to/ttslab[rvc]'` для CUDA, добавив `rvc-index` только для поиска по индексу. [Подготовьте файлы и проверьте конвертацию](../llm/lumivox-ttslab/references/rvc.md): в `model/rvc/` нужны `contentvec/`, `rmvpe/rmvpe.pt` и `voices/<id>/model.pth` (RVC v2, F0, HiFi-GAN, 40 или 48 кГц). `voice.toml` с полем `name` и `model.index` необязательны. Используйте только доверенные файлы.
 
-У открытого `RVC(root)` вызов `rvc.voices()` перечисляет голоса; `rvc.create("masha")` загружает и прогревает голос без индекса. `voice.convert(pcm, sample_rate=24000)` принимает целую запись моно S16LE от 50 мс и возвращает `.pcm` и `.sample_rate`. По умолчанию частота родная, для пересчёта задайте `output_sample_rate`. Параметр `voice_converter=voice` доступен только в `SpeechPipeline.silero()`: конвертация выполняется до выдачи каждого готового сегмента, результат остаётся 24 кГц. Закрывайте сначала пайплайн, затем голос и движок. Ошибка не подменяет результат исходным голосом.
+У открытого `RVC(root)` вызов `rvc.voices()` перечисляет голоса; `rvc.create("masha")` загружает и прогревает голос без индекса. `voice.convert(pcm, sample_rate=24000)` принимает целую запись моно S16LE от 50 мс и возвращает `.pcm` и `.sample_rate`. По умолчанию частота родная, для пересчёта задайте `output_sample_rate`. `voice.prepare_context(pcm, sample_rate=24000)` принимает полный моно S16LE длительностью не менее 8 секунд, фильтрует его и использует первые 8 секунд на том же GPU. Передайте полученный контекст в `convert(context=...)`; объект остаётся в памяти, не попадает в результат и пригоден для повторного использования с встроенными голосами RVC. В `SpeechPipeline.silero()` параметр `voice_converter=voice` выполняет конвертацию каждого готового сегмента до выдачи, результат остаётся 24 кГц. Для native RVC включён автоматический контекст (`rvc_context=True`); задайте `False`, чтобы отключить. Для контекста используется настроенный русский голос даже для английских сегментов; слуховая проверка есть только для русского xenia. Обычные converters не меняются. Закрывайте сначала пайплайн, затем голос и движок. Ошибка не подменяет результат исходным голосом.
 
 ## Потоковый синтез из фрагментов текста
 
@@ -182,7 +182,7 @@ accent_path, device="cuda", generation=F5Generation(),
 max_pending_chars=4096, max_pending_audio=2)` и
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
 ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
-max_pending_audio=2, voice_converter=None)` принимают `str` или `Path`. Установите `[f5,normalize,accent]`
+max_pending_audio=2, voice_converter=None, rvc_context=True)` принимают `str` или `Path`. `rvc_context` действует только для встроенных голосов RVC: для сегментов Silero создаётся и повторно используется контекст ContentVec; для него используется настроенный русский голос, в том числе при английском сегменте. Задайте `False`, чтобы отключить функцию; сторонние конвертеры не меняются. Установите `[f5,normalize,accent]`
 или `[silero,normalize]` соответственно.
 `pipe.sample_rate` доступен только для чтения. `pipe.stream(speculative=False)`
 создаёт единственный активный поток. `push_text(str)` принимает произвольные

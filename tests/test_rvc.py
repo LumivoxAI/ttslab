@@ -31,6 +31,11 @@ def test_live_conversion_and_borrowed_voice() -> None:
         with pytest.raises(ValueError):
             rvc.create("../masha")
         voice = rvc.create("natalia")
+        for size in (8 * 24000 * 2 - 2, 8 * 24000 * 2 + 1):
+            with pytest.raises(ValueError, match="8 seconds"):
+                voice.prepare_context(bytes(size), sample_rate=24000)
+        with pytest.raises(ValueError, match="sample rate"):
+            voice.prepare_context(b"", sample_rate=0)
         text = "Сколько времени осталось?"
         with SpeechPipeline.silero(DATA / "model/silero/v5_6_ru.pt", device="cuda", voice_converter=voice) as pipe:
             stream = pipe.stream()
@@ -59,3 +64,48 @@ def test_live_conversion_and_borrowed_voice() -> None:
             assert shifted.sample_rate == 24000 and max(array("h", shifted.pcm)) > 500
     with pytest.raises(RuntimeError, match="closed"):
         voice.convert(clip.pcm, sample_rate=24000)
+
+
+@pytest.mark.model
+def test_context_does_not_change_borrowed_voice_or_publish_setup_audio() -> None:
+    import numpy as np
+
+    from lumivox_ttslab.silero import SileroTTS
+
+    def rms_error(actual: bytes, reference: bytes) -> float:
+        # Separate CUDA executions can differ by a few PCM16 counts after rounding.
+        difference = np.frombuffer(actual, "<i2").astype(float) - np.frombuffer(reference, "<i2")
+        return float(np.mean(difference**2) ** 0.5)
+
+    path = DATA / "model/silero/v5_6_ru.pt"
+    text = "Спасибо."
+    with SileroTTS(path) as tts:
+        source = b"".join(tts.synthesize(text))
+        speech = tts._context_pcm("xenia")
+    with RVC(DATA / "model/rvc") as rvc:
+        with rvc.create("masha") as voice:
+            context = voice.prepare_context(speech, sample_rate=24000)
+            expected = voice.convert(source, sample_rate=24000, output_sample_rate=24000, context=context)
+            plain_next = voice.convert(source, sample_rate=24000, output_sample_rate=24000)
+        with rvc.create("masha") as voice:
+            with SpeechPipeline.silero(path, voice_converter=voice) as pipe:
+                stream = pipe.stream()
+                stream.push_text(text)
+                stream.end_input()
+                (clip,) = stream
+                assert (clip.start, clip.end) == (0, len(text))
+                assert rms_error(clip.pcm, expected.pcm) < 2
+            following = voice.convert(source, sample_rate=24000, output_sample_rate=24000)
+            assert rms_error(following.pcm, plain_next.pcm) < 2
+        with (
+            rvc.create("masha") as voice,
+            SpeechPipeline.silero(path, voice_converter=voice, rvc_context=False) as pipe,
+        ):
+            stream = pipe.stream()
+            stream.push_text(text)
+            stream.end_input()
+            (plain,) = stream
+            assert rms_error(plain.pcm, expected.pcm) > 20
+            with rvc.create("masha") as standalone:
+                direct = standalone.convert(source, sample_rate=24000, output_sample_rate=24000)
+                assert rms_error(plain.pcm, direct.pcm) < 2

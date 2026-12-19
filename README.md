@@ -6,7 +6,8 @@ TTSlab (`lumivox-ttslab`) is an embeddable Python text-to-speech library. It pro
 and writes generated mono PCM to WAV. Model weights are not bundled or downloaded
 automatically. Silero supports CPU and CUDA; Qwen and F5 require CUDA. Use a
 context manager to release model resources. The listening tool compares all
-three backends; see [development](doc/en/development.md#listening-tool).
+three backends and can compare whole-clip Silero with the real speech pipeline;
+see [development](doc/en/development.md#listening-tool).
 
 The optional `[normalize]` extra adds [Russian text normalization](doc/en/index.md#normalize-russian-text)
 before accentuation. Its [NormNorm 0.2.1](https://github.com/usunrise88/NormNorm)
@@ -63,6 +64,6 @@ through `SpeechPipeline` and `SpeechStream`. See the [streaming pipeline guide](
 for executable setup, backpressure, cancellation and language limitations; these
 APIs do not replace the existing low-level F5 and Silero calls.
 
-Use `[rvc]` for [CUDA voice conversion](doc/en/index.md#rvc-voice-conversion) of complete recordings or pass a loaded voice as `voice_converter=` to `SpeechPipeline.silero()`. `[rvc-index]` adds optional FAISS retrieval. The adapted inference code includes [Applio MIT terms](LICENSE-Applio).
+Use `[rvc]` for [CUDA voice conversion](doc/en/index.md#rvc-voice-conversion) of complete recordings or pass a loaded voice as `voice_converter=` to `SpeechPipeline.silero()`. Native RVC voices automatically reuse generated ContentVec context in Silero pipelines by default; `rvc_context=False` disables it. Standalone `prepare_context()` is also available for complete mono S16LE inputs of at least 8 seconds, and a prepared context can be reused across native target voices. `[rvc-index]` adds optional FAISS retrieval. The adapted inference code includes [Applio MIT terms](LICENSE-Applio).
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

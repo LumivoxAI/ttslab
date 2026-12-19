@@ -36,6 +36,9 @@ class SileroRenderer:
         self._normalizer = RussianNormalizer()
         self._model = SileroTTS(ru_path, english_path=english_path, device=device)
 
+    def context_pcm(self) -> bytes:
+        return self._model._context_pcm(self._ru_voice)
+
     def prepare(self, text: str) -> str:
         _check_script(text)
         prepared = self._normalizer.prepare(text).normalized.strip()

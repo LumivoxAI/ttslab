@@ -83,7 +83,7 @@ uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qw
 
 ## Listening tool
 
-In the Silero panel only, enable «Преобразовать готовую запись» and select «Голос RVC». Requires CUDA and the [RVC catalog](index.md#rvc-voice-conversion) at startup. First PCM includes whole-clip conversion. WAV retains the native voice rate, TOML the voice ID. Check the four local finalists with `uv run --extra silero --extra normalize --extra rvc --extra rvc-index pytest -m model tests/test_rvc.py`.
+In the Silero panel, «SpeechPipeline · обработка сегментами» compares completed whole-clip inference with the actual `SpeechPipeline.silero()` processing path. Pipeline mode forces normalization on, accentuation off and warmup on, feeds the original text once, and collects full converted segments before playback; it is not realtime. TOML records original-text segment offsets. Configure RVC pitch, index rate, protection and RMS mix in the panel. RVC requires CUDA and the [RVC catalog](index.md#rvc-voice-conversion) at startup. The GUI config key `rvc_context` defaults to `true` and applies only with an RVC voice in both whole-clip and pipeline modes; set `false` to disable generated context. Export converted audio or the 24 kHz source PCM; whole-clip mode remains at native voice rate. Check the four local finalists with `uv run --extra silero --extra normalize --extra rvc --extra rvc-index pytest -m model tests/test_rvc.py`.
 
 Run `just gui` (or `uv run --extra silero --extra qwen --extra f5 --extra rvc --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
 and open `http://127.0.0.1:8080`. Omit the ONNX `--with` outside the Lumivox workspace.

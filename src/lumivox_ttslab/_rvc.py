@@ -20,6 +20,15 @@ _FILTER = signal.butter(5, 48, btype="high", fs=_RATE)
 _Wave = NDArray[np.float32]
 
 
+def _source(pcm: bytes, sample_rate: int) -> _Wave:
+    samples = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
+    if sample_rate != _RATE:
+        samples = soxr.resample(samples, sample_rate, _RATE)
+    samples /= max(1.0, np.abs(samples).max() / 0.95)
+    source: _Wave = signal.filtfilt(*_FILTER, samples).astype(np.float32)
+    return source
+
+
 class _ContentVec(HubertModel):  # type: ignore[misc]
     def __init__(self, config: Any) -> None:
         super().__init__(config)
@@ -95,6 +104,9 @@ class Engine:
         self.predictor = _rvc_pitch.load(root / "rmvpe/rmvpe.pt", self.device)
         self.speaker = torch.zeros(1, device=self.device, dtype=torch.long)
 
+    def prepare_context(self, pcm: bytes, sample_rate: int) -> torch.Tensor:
+        return torch.from_numpy(_source(pcm, sample_rate)[: 8 * _RATE])[None].to(self.device)
+
     def warmup(self, model: Model) -> None:
         # Pay first-use CUDA costs at voice creation without consuming the caller's first noise draw.
         rng = model.generator.rng
@@ -103,10 +115,26 @@ class Engine:
         rng.set_state(state)
 
     def _render(
-        self, model: Model, audio: _Wave, coarse: torch.Tensor, f0: torch.Tensor, check: Callable[[], None]
+        self,
+        model: Model,
+        audio: _Wave,
+        coarse: torch.Tensor,
+        f0: torch.Tensor,
+        check: Callable[[], None],
+        context: torch.Tensor | None,
     ) -> _Wave:
-        features = self.encoder(torch.from_numpy(audio)[None].to(self.device)).last_hidden_state
+        source = torch.from_numpy(audio)[None].to(self.device)
+        features = self.encoder(source).last_hidden_state
         check()
+        if context is not None:
+            extended = torch.cat((source[:, :-_RATE], context), dim=1)
+            contextual = self.encoder(extended).last_hidden_state
+            check()
+            # ContentVec centers: 200 + 320*i. Keep both local margins for the generator.
+            first = _RATE // 320
+            stop = (len(audio) - _RATE - 200 + 319) // 320
+            features[:, first:stop] = contextual[:, first:stop]
+            del contextual, extended
         original = features
         if model.retrieval is not None:
             features = model.retrieval.blend(features, model.index_rate)
@@ -124,12 +152,16 @@ class Engine:
         check()
         return result
 
-    def convert(self, model: Model, pcm: bytes, sample_rate: int, output_rate: int, check: Callable[[], None]) -> bytes:
-        samples = np.frombuffer(pcm, "<i2").astype(np.float32) / 32768
-        if sample_rate != _RATE:
-            samples = soxr.resample(samples, sample_rate, _RATE)
-        samples /= max(1.0, np.abs(samples).max() / 0.95)
-        source = signal.filtfilt(*_FILTER, samples).astype(np.float32)
+    def convert(
+        self,
+        model: Model,
+        pcm: bytes,
+        sample_rate: int,
+        output_rate: int,
+        check: Callable[[], None],
+        context: torch.Tensor | None = None,
+    ) -> bytes:
+        source = _source(pcm, sample_rate)
         padded = np.pad(source, _RATE, mode="reflect")
         check()
         with torch.inference_mode():
@@ -147,7 +179,7 @@ class Engine:
                 extra = _HOP if end < len(source) else 0
                 clip = padded[start : end + 2 * _RATE + extra]
                 offset = start // _HOP
-                parts.append(self._render(model, clip, coarse[:, offset:], f0[:, offset:], check))
+                parts.append(self._render(model, clip, coarse[:, offset:], f0[:, offset:], check, context))
                 start = end
         result = np.concatenate(parts) if len(parts) > 1 else parts[0]
         if model.rms_mix_rate != 1:

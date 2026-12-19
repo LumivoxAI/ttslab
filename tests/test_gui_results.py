@@ -81,6 +81,21 @@ def test_metadata_round_trips_exact_snapshot_and_omits_unavailable_lufs() -> Non
     assert data["model"]["ru_voice"] == "xenia" and "en_voice" not in data["model"]
     assert data["ttslab_version"]
     assert data["settings"]["ru_path"] == "weights/ru.pt"
+    assert "rvc_context" not in data["settings"]
+    rvc = result()
+    rvc_settings = Settings(ru_path=Path("weights/ru.pt"), rvc_voice="voice-a", rvc_context=False)
+    rvc = Result(
+        rvc.text,
+        rvc_settings,
+        rvc.pcm,
+        rvc.sample_rate,
+        rvc.synthesis_s,
+        rvc.first_pcm_s,
+        rvc.setup_s,
+        rvc.english_loaded,
+        stem="rvc-run",
+    )
+    assert tomllib.loads(metadata(rvc).decode("utf-8"))["settings"]["rvc_context"] is False
     assert data["sample_rate"] == 24000
     assert data["duration_s"] == 1.0
     assert data["lufs"] == pytest.approx(run.lufs)

@@ -6,7 +6,7 @@ from the existing `F5TTS.synthesize` and `SileroTTS.synthesize` calls. Importing
 `lumivox_ttslab` does not import model runtimes. Pipeline construction loads and
 warms the chosen backend; there is no flush or separate warmup call.
 
-Pass an optional [RVC voice](rvc.md) as `voice_converter=` to `SpeechPipeline.silero()` only. The pipeline borrows it and converts each complete segment to 24 kHz before delivery. No fallback on conversion error.
+Pass an optional [RVC voice](rvc.md) as `voice_converter=` to `SpeechPipeline.silero()` only. The pipeline borrows it and converts each complete segment to 24 kHz before delivery. Native `RVCVoice` instances use generated context automatically by default; set `rvc_context=False` to disable it, or `True` to enable it explicitly. Generic converters are unchanged. No fallback on conversion error.
 
 Run the F5 example from the data root with the prepared model and reference files.
 
@@ -37,7 +37,7 @@ accent_path, device="cuda", generation=F5Generation(),
 max_pending_chars=4096, max_pending_audio=2)` and
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
 ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
-max_pending_audio=2, voice_converter=None)` accept `str | Path`. `pipe.sample_rate` is read-only.
+max_pending_audio=2, voice_converter=None, rvc_context=True)` accept `str | Path`. `rvc_context` applies only when `voice_converter` is a native `RVCVoice`: it prepares reusable ContentVec context from the initial Silero speech and applies it to all converted segments. The configured Russian voice is used for context generation regardless of segment language; only Russian xenia has listening evidence. `False` disables context. Generic converters retain their existing behavior. `pipe.sample_rate` is read-only.
 `pipe.stream(speculative=False)` creates the one active stream. `push_text(str)`
 accepts arbitrary fragments; preparation waits for sufficient right context.
 `end_input()` marks EOF; empty or whitespace-only input is normal EOF.

@@ -6,7 +6,7 @@ From the TTSlab checkout (not an installed wheel), run
 `http://127.0.0.1:8080` (`--port` overrides it). Omit the ONNX `--with` outside
 the Lumivox workspace. Keep the dev group for NiceGUI, tomli-w and loudness.
 NiceGUI needs writable `/dev/shm` for POSIX semaphores.
-In the Silero panel only, enable «Преобразовать готовую запись» and select «Голос RVC». Requires CUDA and the [RVC catalog](rvc.md) at startup. First PCM includes whole-clip conversion. WAV retains the native voice rate, TOML the voice ID.
+The Silero panel supports «SpeechPipeline · обработка сегментами» to compare completed whole-clip inference with the actual `SpeechPipeline.silero()` path. Pipeline mode forces normalization on, accentuation off and warmup on, then feeds the original text once and collects complete converted segments before playback. It is not realtime. Segment character offsets are included in TOML. Select a voice converter and set pitch, index rate, protection and RMS mix controls; requires CUDA and the [RVC catalog](rvc.md) at startup. The GUI `rvc_context` setting defaults to `true` and applies only with an RVC voice, in both whole-clip and pipeline modes; set it to `false` to disable generated ContentVec context. WAV can export either converted output or 24 kHz source PCM; the original whole-clip mode remains at the voice's native rate.
 
 Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.
 «Нормализовать текст» is available for all engines, «Расставлять ударения и ё» for Silero and F5.

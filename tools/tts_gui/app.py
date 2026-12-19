@@ -41,23 +41,27 @@ from .controller import Attempt, Controller
 def routes(controller: Controller) -> None:
     # Sync endpoints run in FastAPI's worker pool, never on the display loop.
     @app.get("/clips/{stem}.{ext}")
-    def download(stem: str, ext: str) -> Response:
+    def download(stem: str, ext: str, source: bool = False) -> Response:
         clip = next((r for r in controller.snapshot().history if r.stem == stem), None)
-        if clip is None or ext not in ("wav", "toml"):
+        if clip is None or ext not in ("wav", "toml") or (source and ext != "wav"):
             raise HTTPException(404)
         return Response(
-            wav(clip) if ext == "wav" else metadata(clip),
+            wav(clip, source=True) if source else wav(clip) if ext == "wav" else metadata(clip),
             media_type="audio/wav" if ext == "wav" else "application/toml",
             headers={"Content-Disposition": f'attachment; filename="{stem}.{ext}"', "Cache-Control": "no-store"},
         )
 
     @app.get("/listen/{stem}")
-    def listen(stem: str, peer: str | None = None) -> Response:
+    def listen(stem: str, peer: str | None = None, source: bool = False) -> Response:
         clips = {r.stem: r for r in controller.snapshot().history}
         if stem not in clips or peer == stem or (peer and peer not in clips):
             raise HTTPException(404)
+        if source and peer:
+            raise HTTPException(400)
         clip = clips[stem]
         headers = {"Cache-Control": "no-store"}
+        if source:
+            return Response(wav(clip, source=True), media_type="audio/wav", headers=headers)
         pcm = clip.pcm
         if peer:
             adjusted = match((clip, clips[peer]))[stem]
@@ -118,10 +122,22 @@ def build_ui(
     ) -> None:
         backend.set_value(config.backend)
         if isinstance(config, Settings):
+            pipeline.set_value(config.pipeline)
             rvc_enabled.set_value(config.rvc_voice is not None)
             rvc_voice.set_value(config.rvc_voice)
-        normalize_text.set_value(config.normalize_text)
-        accent_text.set_value(config.accent_text if isinstance(config, (Settings, F5Settings)) else False)
+            rvc_pitch.set_value(config.rvc_pitch)
+            rvc_index_rate.set_value(config.rvc_index_rate)
+            rvc_protect.set_value(config.rvc_protect)
+            rvc_rms_mix_rate.set_value(config.rvc_rms_mix_rate)
+            rvc_context.set_value(config.rvc_context)
+        normalize_text.set_value(True if isinstance(config, Settings) and config.pipeline else config.normalize_text)
+        accent_text.set_value(
+            False
+            if isinstance(config, Settings) and config.pipeline
+            else config.accent_text
+            if isinstance(config, (Settings, F5Settings))
+            else False
+        )
         if isinstance(config, F5Settings):
             f5_model.set_value(config.model)
             f5_reference.set_value(config.reference.name)
@@ -157,10 +173,10 @@ def build_ui(
         counter.set_text(f"{n} / {maximum or '—'} знаков без крайних пробелов · {audio_limit}")
         counter.classes(replace="text-negative" if not n or n > (maximum or 0) else "text-slate-600")
 
-    def play(stem: str | None = None, sequential: bool = False) -> None:
+    def play(stem: str | None = None, sequential: bool = False, source: bool = False) -> None:
         snap = controller.snapshot()
         other = snap.b if stem == snap.a else snap.a if stem == snap.b else None
-        args = [stem, other if equal.value else None, other if sequential else None]
+        args = [stem, other if equal.value and not source else None, other if sequential else None, source]
         ui.run_javascript(f"window.listen(...{json.dumps(args)})", timeout=3)
 
     def selected() -> Config:
@@ -195,13 +211,19 @@ def build_ui(
             ru.value,
             en.value,
             device.value,
-            warm.value,
+            True if pipeline.value else warm.value,
             limit.value,
             ru_voice=ru_voice.value,
             en_voice=en_voice.value,
-            normalize_text=normalize_text.value,
-            accent_text=accent_text.value,
+            normalize_text=True if pipeline.value else normalize_text.value,
+            accent_text=False if pipeline.value else accent_text.value,
             rvc_voice=rvc_voice.value if rvc_enabled.value else None,
+            pipeline=pipeline.value,
+            rvc_pitch=int(rvc_pitch.value or 0),
+            rvc_index_rate=rvc_index_rate.value,
+            rvc_protect=rvc_protect.value,
+            rvc_rms_mix_rate=rvc_rms_mix_rate.value,
+            rvc_context=rvc_context.value,
         )
 
     def reset_preview() -> None:
@@ -318,7 +340,6 @@ def build_ui(
         with ui.row():
             normalize_text = ui.checkbox("Нормализовать текст", value=False)
             accent_text = ui.checkbox("Расставлять ударения и ё", value=False)
-            accent_text.bind_enabled_from(backend, "value", backward=lambda value: value in ("Silero", "F5"))
         ui.label("Предпросмотр подготовки")
         preview_fields: dict[str, ui.label] = {}
         for name in ("Исходный", "Нормализованный", "С ударениями"):
@@ -403,8 +424,10 @@ def build_ui(
                 q_limit = ui.number("Лимит знаков Qwen", value=600, min=1, max=600)
                 q_warm = ui.checkbox("Прогрев Qwen", value=True)
     with ui.card().classes("w-full").bind_visibility_from(backend, "value", value="Silero"):
+        pipeline = ui.checkbox("SpeechPipeline · обработка сегментами", value=False)
+        pipeline.tooltip("Сравнивает обработку целого текста с сегментной SpeechPipeline")
         ui.label("RVC · обработка после синтеза, CUDA")
-        rvc_enabled = ui.checkbox("Преобразовать готовую запись", value=False)
+        rvc_enabled = ui.checkbox("Включить RVC", value=False)
         rvc_voice = (
             ui.select(
                 {voice.id: voice.name for voice in rvc_voices},
@@ -415,6 +438,21 @@ def build_ui(
             .classes("w-full")
         )
         rvc_voice.bind_enabled_from(rvc_enabled, "value")
+        with ui.row().classes("w-full"):
+            rvc_context = ui.checkbox("Контекст ContentVec", value=True).tooltip(
+                "Подготавливает общий русский контекст RVC при запуске Silero; доступно в обоих режимах"
+            )
+            rvc_context.bind_enabled_from(rvc_enabled, "value")
+            rvc_pitch = ui.number("Тон, полутоны", value=0, min=-24, max=24, step=1).classes("w-36")
+            rvc_index_rate = ui.number("Индекс", value=0.0, min=0, max=1, step=0.05).classes("w-28")
+            rvc_protect = ui.number("Защита", value=0.5, min=0, max=0.5, step=0.05).classes("w-28")
+            rvc_rms_mix_rate = ui.number("RMS mix", value=1.0, min=0, max=1, step=0.05).classes("w-28")
+        ui.label(
+            "Индекс > 0 требует model.index. Защита действует только с индексом: 0 — максимум, 0,5 — выключена. "
+            "RMS mix: 0 — динамика Silero, 1 — динамика RVC."
+        ).bind_visibility_from(rvc_enabled, "value")
+        for number in (rvc_pitch, rvc_index_rate, rvc_protect, rvc_rms_mix_rate):
+            number.bind_enabled_from(rvc_enabled, "value")
         if not rvc_voices or len(devices) == 1:
             rvc_enabled.disable()
             ui.label("Для RVC нужны CUDA и голоса в model/rvc/voices/.").classes("text-slate-600")
@@ -450,8 +488,44 @@ def build_ui(
             ru,
             en,
         )
-        for control in (*controls, limit, rvc_enabled, rvc_voice):
+        for control in (
+            *controls,
+            limit,
+            rvc_enabled,
+            rvc_voice,
+            rvc_pitch,
+            rvc_index_rate,
+            rvc_protect,
+            rvc_rms_mix_rate,
+            rvc_context,
+        ):
             control.on_value_change(switch)
+
+        def pipeline_changed() -> None:
+            active_pipeline = backend.value == "Silero" and pipeline.value
+            if active_pipeline:
+                normalize_text.set_value(True)
+                accent_text.set_value(False)
+                warm.set_value(True)
+            normalize_text.set_enabled(not active_pipeline)
+            accent_text.set_enabled(backend.value in ("Silero", "F5") and not active_pipeline)
+            warm.set_enabled(not active_pipeline)
+            switch()
+
+        whole_preparation = (defaults.normalize_text, defaults.accent_text, defaults.warmup)
+
+        def mode_changed() -> None:
+            nonlocal whole_preparation
+            if pipeline.value:
+                whole_preparation = normalize_text.value, accent_text.value, warm.value
+            else:
+                normalize_text.set_value(whole_preparation[0])
+                accent_text.set_value(whole_preparation[1])
+                warm.set_value(whole_preparation[2])
+            pipeline_changed()
+
+        pipeline.on_value_change(mode_changed)
+        pipeline_changed()
 
         preparation = {"Silero": (False, False), "Qwen": (False, False), "F5": (True, True)}
         previous_backend = backend.value
@@ -463,7 +537,7 @@ def build_ui(
             normalize, accent = preparation[backend.value]
             normalize_text.set_value(normalize)
             accent_text.set_value(accent)
-            switch()
+            pipeline_changed()
 
         backend.on_value_change(backend_changed)
         count()
@@ -504,8 +578,14 @@ def build_ui(
                     voice += f" · seed {profile_f5.seed} · speed {profile_f5.speed:g} · steps {profile_f5.steps}"
             else:
                 voice = f"{config.ru_voice} / {config.en_voice if clip.english_loaded else 'без EN'}"
+                if config.pipeline:
+                    voice += " · SpeechPipeline"
                 if config.rvc_voice:
-                    voice += f" · RVC {config.rvc_voice}"
+                    voice += (
+                        f" · RVC {config.rvc_voice} · тон {config.rvc_pitch} · индекс {config.rvc_index_rate:g} · "
+                        f"защита {config.rvc_protect:g} · RMS mix {config.rvc_rms_mix_rate:g} · "
+                        f"ContentVec-контекст {'вкл.' if config.rvc_context else 'выкл.'}"
+                    )
             ui.label(
                 f"{config.backend} · {voice} · первый PCM {clip.first_pcm_s:.3f} с · "
                 f"{config.device} · {clip.duration_s:.2f} с · {clip.sample_rate} Гц · "
@@ -520,8 +600,17 @@ def build_ui(
                     if clip.accented_text is not None:
                         ui.label("С ударениями").classes("font-medium")
                         ui.label(clip.accented_text).classes("font-mono whitespace-pre-wrap")
+            if clip.segments:
+                with ui.expansion("Сегменты SpeechPipeline"):
+                    for start, end in clip.segments:
+                        ui.label(f"[{start}:{end}] {clip.text[start:end]}").classes("font-mono whitespace-pre-wrap")
             with ui.row():
                 ui.button("Слушать", icon="play_arrow", on_click=lambda: play(stem))
+                if clip.source_pcm is not None:
+                    ui.button("Источник", icon="play_arrow", on_click=lambda: play(stem, source=True)).props("outline")
+                    ui.link("Исходный WAV", f"/clips/{stem}.wav?source=true").props("download").classes(
+                        "p-2 font-medium"
+                    )
                 ui.button("A", on_click=lambda: pin("A", stem)).props("unelevated" if a == stem else "outline")
                 ui.button("B", on_click=lambda: pin("B", stem)).props("unelevated" if b == stem else "outline")
                 for ext in ("wav", "toml"):
@@ -579,8 +668,11 @@ def build_ui(
             models.clear()
             with models:
                 for config in snap.loaded:
+                    suffix = ""
+                    if isinstance(config, Settings):
+                        suffix = " · SpeechPipeline" if config.pipeline else " · целиком"
                     ui.button(
-                        f"Выгрузить {config.backend} · {config.device} · {config.max_chars}",
+                        f"Выгрузить {config.backend} · {config.device} · {config.max_chars}{suffix}",
                         on_click=partial(submit, "unload", loaded=config),
                     ).props("outline").tooltip(str(config))
                 if snap.loaded:

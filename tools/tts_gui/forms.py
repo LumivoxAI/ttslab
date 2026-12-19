@@ -113,6 +113,12 @@ def settings(
     normalize_text: bool = False,
     accent_text: bool = False,
     rvc_voice: str | None = None,
+    pipeline: bool = False,
+    rvc_pitch: float | None = 0,
+    rvc_index_rate: float | None = 0.0,
+    rvc_protect: float | None = 0.5,
+    rvc_rms_mix_rate: float | None = 1.0,
+    rvc_context: bool = True,
 ) -> Settings:
     if not all(isinstance(s, str) for s in (ru, en, device)) or not isinstance(warmup, bool):
         raise ValueError("Проверьте параметры загрузки")
@@ -120,15 +126,27 @@ def settings(
         raise ValueError("Укажите путь к русской модели")
     if type(limit) not in (int, float) or limit is None or not 1 <= limit <= 10000 or limit != int(limit):
         raise ValueError("Лимит должен быть целым числом от 1 до 10 000")
+    if not rvc_voice:
+        rvc_pitch, rvc_index_rate, rvc_protect, rvc_rms_mix_rate = 0, 0.0, 0.5, 1.0
+    if rvc_pitch is None or isinstance(rvc_pitch, bool) or not -24 <= rvc_pitch <= 24 or int(rvc_pitch) != rvc_pitch:
+        raise ValueError("Сдвиг тона должен быть целым числом от −24 до 24")
+    if rvc_index_rate is None or rvc_protect is None or rvc_rms_mix_rate is None:
+        raise ValueError("Заполните все параметры RVC")
     return Settings(
         root / ru.strip(),
         root / en.strip() if en.strip() else None,
         device.strip(),
-        warmup,
+        warmup or pipeline,
         int(limit),
         ru_voice=ru_voice,
         en_voice=en_voice,
-        normalize_text=normalize_text,
-        accent_text=accent_text,
+        normalize_text=normalize_text or pipeline,
+        accent_text=accent_text and not pipeline,
         rvc_voice=rvc_voice,
+        pipeline=pipeline,
+        rvc_pitch=int(rvc_pitch),
+        rvc_index_rate=rvc_index_rate,
+        rvc_protect=rvc_protect,
+        rvc_rms_mix_rate=rvc_rms_mix_rate,
+        rvc_context=rvc_context,
     )

@@ -29,14 +29,18 @@ window.listen = (() => {
         }
     });
 
-    async function listen(stem, peer, next) {
+    async function listen(stem, peer, next, source = false) {
         stop();
         if (!stem) return;
         pending = new AbortController();
         const {signal} = pending;
         label().textContent = 'Подготовка аудио…';
         try {
-            const response = await fetch('/listen/' + stem + (peer ? '?peer=' + peer : ''), {signal});
+            const params = new URLSearchParams();
+            if (peer && !source) params.set('peer', peer);
+            if (source) params.set('source', 'true');
+            const query = params.toString();
+            const response = await fetch('/listen/' + stem + (query ? '?' + query : ''), {signal});
             if (!response.ok) throw Error();
             const blob = await response.blob();
             if (signal.aborted) return;
@@ -44,7 +48,7 @@ window.listen = (() => {
             url = URL.createObjectURL(blob);
             player.src = url;
             player.onended = next ? () => listen(next, peer && stem) : null;
-            label().textContent = stem + ' · ' + (peer ? response.headers.get('X-Match') : 'оригинал');
+            label().textContent = stem + ' · ' + (source ? 'исходник' : peer ? response.headers.get('X-Match') : 'оригинал');
             await player.play();
         } catch (error) {
             if (signal.aborted) return;

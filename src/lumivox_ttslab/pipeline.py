@@ -3,6 +3,7 @@
 from types import TracebackType
 from typing import Self
 from pathlib import Path
+from functools import partial
 from threading import Event, Thread, Condition
 from collections import deque
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from collections.abc import Iterator
 from concurrent.futures import CancelledError
 
 from .f5 import F5Generation
+from .rvc import RVCVoice, RVCContext
 from ._speech import Renderer, BusyError, SynthesisError, VoiceConverter
 from ._segments import boundary, prepare_segment
 
@@ -148,9 +150,11 @@ class SpeechStream(Iterator[Audio]):
 
 
 class _ConvertedRenderer:
-    def __init__(self, renderer: Renderer, converter: VoiceConverter) -> None:
+    def __init__(self, renderer: Renderer, converter: VoiceConverter, context: RVCContext | None = None) -> None:
         self._renderer = renderer
-        self._converter = converter
+        self._convert = converter.convert
+        if context is not None and isinstance(converter, RVCVoice):
+            self._convert = partial(converter.convert, context=context)
 
     @property
     def sample_rate(self) -> int:
@@ -163,7 +167,7 @@ class _ConvertedRenderer:
         pcm = self._renderer.render(prepared, cancel)
         if cancel.is_set():
             raise CancelledError
-        converted = self._converter.convert(
+        converted = self._convert(
             pcm,
             sample_rate=self._renderer.sample_rate,
             output_sample_rate=24000,
@@ -244,14 +248,22 @@ class SpeechPipeline:
         max_pending_chars: int = 4096,
         max_pending_audio: int = 2,
         voice_converter: VoiceConverter | None = None,
+        rvc_context: bool = True,
     ) -> Self:
+        """Prepare source speech at setup for native RVC voices unless rvc_context is disabled."""
         from ._silero_renderer import SileroRenderer
 
-        renderer: Renderer = SileroRenderer(
-            ru_path, english_path=english_path, device=device, ru_voice=ru_voice, en_voice=en_voice
-        )
+        source = SileroRenderer(ru_path, english_path=english_path, device=device, ru_voice=ru_voice, en_voice=en_voice)
+        renderer: Renderer = source
         if voice_converter is not None:
-            renderer = _ConvertedRenderer(renderer, voice_converter)
+            context = None
+            if rvc_context and isinstance(voice_converter, RVCVoice):
+                try:
+                    context = voice_converter.prepare_context(source.context_pcm(), sample_rate=source.sample_rate)
+                except BaseException:
+                    source.close()
+                    raise
+            renderer = _ConvertedRenderer(source, voice_converter, context)
         return cls(renderer, max_pending_chars=max_pending_chars, max_pending_audio=max_pending_audio)
 
     def stream(self, *, speculative: bool = False) -> SpeechStream:

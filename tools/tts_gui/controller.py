@@ -7,15 +7,16 @@ from pathlib import Path
 from contextlib import closing, suppress
 from collections import OrderedDict
 from dataclasses import field, replace, dataclass
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 
 from lumivox_core.logger import Logger
 
+from lumivox_ttslab import SpeechStream, SpeechPipeline
 from lumivox_ttslab.f5 import F5TTS, F5Generation
-from lumivox_ttslab.rvc import RVC, RVCVoice
+from lumivox_ttslab.rvc import RVC, RVCVoice, RVCContext, ConvertedAudio
 from lumivox_ttslab.qwen import QwenTTS, QwenGeneration
 from lumivox_ttslab.accent import AccentedText, RussianAccent
-from lumivox_ttslab.silero import SileroTTS
+from lumivox_ttslab.silero import SileroTTS, _context_pcm
 from lumivox_ttslab.normalization import NormalizedText, RussianNormalizer
 
 from .results import Config, Result, Settings, F5Settings, QwenSettings
@@ -47,12 +48,66 @@ class Snapshot:
     b: str | None
 
 
+class _Pipeline:
+    """Capture the input to the real segment converter during one serialized GUI attempt."""
+
+    def __init__(self, config: Settings) -> None:
+        self.voice: RVCVoice | None = None
+        self.context: RVCContext | None = None
+        self.source: list[bytes] = []
+        self.pipe = SpeechPipeline.silero(
+            config.ru_path,
+            english_path=config.english_path,
+            device=config.device,
+            ru_voice=config.ru_voice,
+            en_voice=config.en_voice,
+            # The entire editor submission must fit before we start reading audio.
+            max_pending_chars=max(4096, config.max_chars),
+            voice_converter=self,
+        )
+        self.sample_rate = self.pipe.sample_rate
+
+    def context_pcm(self) -> bytes:
+        # No target is attached during setup. These streams never enter the result or source export.
+        def render(text: str) -> bytes:
+            stream = self.pipe.stream()
+            stream.push_text(text)
+            stream.end_input()
+            return b"".join(clip.pcm for clip in stream)
+
+        return _context_pcm(render)
+
+    def convert(
+        self,
+        pcm: bytes,
+        *,
+        sample_rate: int,
+        output_sample_rate: int | None = None,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> ConvertedAudio:
+        if self.voice is None:
+            return ConvertedAudio(pcm, sample_rate)
+        self.source.append(pcm)
+        return self.voice.convert(
+            pcm,
+            sample_rate=sample_rate,
+            output_sample_rate=output_sample_rate,
+            context=self.context,
+            cancelled=cancelled,
+        )
+
+    def close(self) -> None:
+        self.pipe.close()
+
+
 @dataclass(slots=True)
 class _Instance:
     settings: Config
-    model: SileroTTS | QwenTTS | F5TTS
+    model: SileroTTS | QwenTTS | F5TTS | _Pipeline
     english_loaded: bool
     warnings: tuple[str, ...]
+    context: RVCContext | None = None
+    context_voice: str | None = None
 
     def blocks(
         self,
@@ -77,7 +132,7 @@ class _Instance:
                 cancel=cancel,
             )
         else:
-            assert isinstance(config, Settings)
+            assert isinstance(config, Settings) and not isinstance(self.model, _Pipeline)
             yield from self.model.synthesize(text, ru_voice=config.ru_voice, en_voice=config.en_voice)
 
 
@@ -108,6 +163,8 @@ class Controller:
         self._accent: RussianAccent | None = None
         self._rvc_engine: RVC | None = None
         self._rvc_voice: RVCVoice | None = None
+        self._voice_key: tuple[str, int, float, float, float] | None = None
+        self._stream: SpeechStream | None = None
 
     def claim(
         self,
@@ -150,21 +207,22 @@ class Controller:
         result: Result | None = None
         try:
             if attempt.action == "load":
-                self._get_instance(attempt.settings, attempt)
-                self._load_voice(attempt.settings, attempt)
+                instance, _ = self._get_instance(attempt.settings, attempt)
+                self._load_voice(instance, attempt)
             elif attempt.action == "generate":
                 config = attempt.settings
+                pipeline = isinstance(config, Settings) and config.pipeline
                 normalized, accented = self.prepare(
                     attempt.text,
-                    normalize=config.normalize_text,
-                    accent=isinstance(config, (Settings, F5Settings)) and config.accent_text,
+                    normalize=config.normalize_text and not pipeline,
+                    accent=not pipeline and isinstance(config, (Settings, F5Settings)) and config.accent_text,
                 )
                 effective = accented.marked if accented else normalized
                 if len(effective.strip()) > config.max_chars:
                     raise _SetupError(f"После подготовки текст превышает лимит {config.max_chars} символов")
                 self._check_cancelled(attempt)
                 instance, setup_s = self._get_instance(config, attempt)
-                voice, voice_setup = self._load_voice(config, attempt)
+                voice, context, voice_setup = self._load_voice(instance, attempt)
                 if voice_setup is not None:
                     setup_s = (setup_s or 0) + voice_setup
                 reference_text = ""
@@ -182,16 +240,20 @@ class Controller:
                     config = replace(config, device=instance.settings.device)
                 chunks = []
                 first_pcm_s = None
-                started = time.monotonic()
-                with closing(
-                    instance.blocks(
+                segments: list[tuple[int, int]] = []
+                source: list[bytes] = []
+                if isinstance(instance.model, _Pipeline):
+                    blocks = self._pipeline_blocks(instance.model, attempt, voice, context, segments, source)
+                else:
+                    blocks = instance.blocks(
                         effective if isinstance(config, F5Settings) else accented or normalized,
                         config,
                         attempt.generation,
                         attempt._cancelled,
                         reference_text,
                     )
-                ) as stream:
+                started = time.monotonic()
+                with closing(blocks) as stream:
                     for chunk in stream:
                         if chunk:
                             if first_pcm_s is None:
@@ -204,8 +266,11 @@ class Controller:
                     raise ValueError("Синтез не вернул аудио")
                 pcm = b"".join(chunks)
                 sample_rate = instance.model.sample_rate
-                if voice is not None:
-                    converted = voice.convert(pcm, sample_rate=sample_rate, cancelled=attempt._cancelled.is_set)
+                if voice is not None and not pipeline:
+                    source.append(pcm)
+                    converted = voice.convert(
+                        pcm, sample_rate=sample_rate, context=context, cancelled=attempt._cancelled.is_set
+                    )
                     pcm, sample_rate = converted.pcm, converted.sample_rate
                     first_pcm_s = synthesis_s = time.monotonic() - started
                 result = Result(
@@ -219,7 +284,9 @@ class Controller:
                     english_loaded=instance.english_loaded,
                     warnings=instance.warnings,
                     generation=attempt.generation,
-                    normalized_text=normalized if config.normalize_text else None,
+                    source_pcm=b"".join(source) if source else None,
+                    segments=tuple(segments),
+                    normalized_text=normalized if config.normalize_text and not pipeline else None,
                     accented_text=accented.marked if accented else None,
                 )
             elif attempt.action == "unload":
@@ -250,10 +317,39 @@ class Controller:
                 self._idle.notify_all()
         return result
 
+    def _pipeline_blocks(
+        self,
+        model: _Pipeline,
+        attempt: Attempt,
+        voice: RVCVoice | None,
+        context: RVCContext | None,
+        segments: list[tuple[int, int]],
+        source: list[bytes],
+    ) -> Generator[bytes]:
+        with self._lock:
+            self._check_cancelled(attempt)
+            stream = self._stream = model.pipe.stream()
+        model.voice, model.context, model.source = voice, context, source
+        try:
+            offset = len(attempt.text) - len(attempt.text.lstrip())
+            stream.push_text(attempt.text.strip())
+            stream.end_input()
+            for clip in stream:
+                segments.append((offset + clip.start, offset + clip.end))
+                yield clip.pcm
+        finally:
+            stream.cancel()
+            stream.wait_drained()
+            model.voice, model.context, model.source = None, None, []
+            with self._lock:
+                self._stream = None
+
     def cancel(self, attempt: Attempt) -> None:
         with self._lock:
             if self._active is attempt:
                 attempt._cancelled.set()
+                if self._stream is not None:
+                    self._stream.cancel()
                 self._status = "Отмена…" if self._running else "Отменено"
                 if not self._running:
                     self._active = None
@@ -264,6 +360,8 @@ class Controller:
             self._shutdown = True
             if self._active is not None:
                 self._active._cancelled.set()
+                if self._stream is not None:
+                    self._stream.cancel()
                 if not self._running:
                     self._active = None
             self._status = "Завершение"
@@ -380,6 +478,11 @@ class Controller:
                 if isinstance(previous, (QwenSettings, F5Settings)):
                     self._unload(previous)
         else:
+            if settings.pipeline:
+                # Unlike whole-clip Silero, each pipeline binds voices and owns a worker.
+                for previous in self.snapshot().loaded:
+                    if isinstance(previous, Settings) and previous.pipeline:
+                        self._unload(previous)
             english_loaded = settings.english_path is not None and settings.english_path.is_file()
             if not english_loaded:
                 load = replace(settings, english_path=None)
@@ -417,7 +520,7 @@ class Controller:
 
     @staticmethod
     def _resolve_settings(settings: Config) -> Config:
-        # Voice selection belongs to a request, never to the resident packages.
+        # Pipeline voices are fixed at construction; RVC profiles are request-local.
         device = settings.device
         if device == "cuda":
             import torch
@@ -432,14 +535,19 @@ class Controller:
         return replace(
             settings,
             device=device,
-            ru_voice="xenia",
-            en_voice="en_0",
-            normalize_text=False,
+            ru_voice=settings.ru_voice if settings.pipeline else "xenia",
+            en_voice=settings.en_voice if settings.pipeline else "en_0",
+            normalize_text=settings.pipeline,
             accent_text=False,
             rvc_voice=None,
+            rvc_pitch=0,
+            rvc_index_rate=0.0,
+            rvc_protect=0.5,
+            rvc_rms_mix_rate=1.0,
+            rvc_context=True,
         )
 
-    def _construct(self, settings: Config) -> SileroTTS | QwenTTS | F5TTS:
+    def _construct(self, settings: Config) -> SileroTTS | QwenTTS | F5TTS | _Pipeline:
         if isinstance(settings, QwenSettings):
             return QwenTTS(
                 settings.model_path,
@@ -457,6 +565,8 @@ class Controller:
             )
         if settings.backend != "Silero":
             raise ValueError(f"Неизвестный движок: {settings.backend}")
+        if settings.pipeline:
+            return _Pipeline(settings)
         return SileroTTS(
             settings.ru_path,
             english_path=settings.english_path,
@@ -497,21 +607,47 @@ class Controller:
         for instance in instances:
             instance.model.close()
 
-    def _load_voice(self, config: Config, attempt: Attempt) -> tuple[RVCVoice | None, float | None]:
+    def _load_voice(
+        self, instance: _Instance, attempt: Attempt
+    ) -> tuple[RVCVoice | None, RVCContext | None, float | None]:
+        config = attempt.settings
         if not isinstance(config, Settings) or config.rvc_voice is None:
-            return None, None
-        if self._rvc_voice is not None and self._rvc_voice.id == config.rvc_voice:
-            return self._rvc_voice, None
-        self._check_cancelled(attempt)
+            return None, None, None
+        key = (config.rvc_voice, config.rvc_pitch, config.rvc_index_rate, config.rvc_protect, config.rvc_rms_mix_rate)
         started = time.monotonic()
+        voice = self._rvc_voice
+        loaded = voice is None or self._voice_key != key
+        if loaded:
+            voice = self._create_voice(config, attempt)
+            self._voice_key = key
+        assert voice is not None
+        if config.rvc_context and instance.context_voice != config.ru_voice:
+            self._check_cancelled(attempt)
+            model = instance.model
+            assert isinstance(model, (_Pipeline, SileroTTS))
+            pcm = model.context_pcm() if isinstance(model, _Pipeline) else model._context_pcm(config.ru_voice)
+            instance.context = voice.prepare_context(pcm, sample_rate=model.sample_rate)
+            instance.context_voice = config.ru_voice
+            loaded = True
+        return voice, instance.context if config.rvc_context else None, time.monotonic() - started if loaded else None
+
+    def _create_voice(self, config: Settings, attempt: Attempt) -> RVCVoice:
+        assert config.rvc_voice is not None
+        self._check_cancelled(attempt)
         if self._rvc_engine is None:
             self._rvc_engine = RVC(self._data / "model/rvc", logger=self._logger)
         if self._rvc_voice is not None:
             self._rvc_voice.close()
             self._rvc_voice = None
         self._check_cancelled(attempt)
-        self._rvc_voice = self._rvc_engine.create(config.rvc_voice)
-        return self._rvc_voice, time.monotonic() - started
+        self._rvc_voice = self._rvc_engine.create(
+            config.rvc_voice,
+            pitch=config.rvc_pitch,
+            index_rate=config.rvc_index_rate,
+            protect=config.rvc_protect,
+            rms_mix_rate=config.rvc_rms_mix_rate,
+        )
+        return self._rvc_voice
 
     def _evict_oldest(self, device: str) -> bool:
         with self._lock:
@@ -576,6 +712,8 @@ class Controller:
             if isinstance(exc, ImportError):
                 return "Для RVC проверьте установку CUDA-зависимостей и локальные файлы модели."
             if isinstance(exc, FileNotFoundError):
+                if exc.args and Path(str(exc.args[0])).name == "model.index":
+                    return "У этого голоса нет model.index. Установите влияние индекса в 0."
                 return "Проверьте локальные файлы RVC в model/rvc/."
         if isinstance(attempt.settings, F5Settings):
             if isinstance(exc, ImportError):

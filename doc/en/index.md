@@ -135,7 +135,7 @@ corresponding argument and retain `.original` separately.
 
 Install `uv add '/path/to/ttslab[rvc]'` for CUDA, adding `rvc-index` only for FAISS retrieval. [Artifact setup and runnable examples](../llm/lumivox-ttslab/references/rvc.md) cover `contentvec/`, `rmvpe/rmvpe.pt` and `voices/<id>/model.pth` under `model/rvc/` (v2 F0 HiFi-GAN, 40 or 48 kHz). Optional files: `voice.toml` with `name` and `model.index`. Use only trusted artifacts.
 
-Use `rvc.voices()` on an open `RVC(root)`, then `voice = rvc.create("masha")` to load and warm a voice. `voice.convert(pcm, sample_rate=24000)` takes a complete mono S16LE clip of at least 50 ms and returns `.pcm` and `.sample_rate` at the native rate unless `output_sample_rate` is set. Only `SpeechPipeline.silero()` accepts `voice_converter=voice` for per-segment conversion before delivery at 24 kHz. Close the pipeline before the voice and engine. Conversion failure never falls back to the source voice.
+Use `rvc.voices()` on an open `RVC(root)`, then `voice = rvc.create("masha")` to load and warm a voice. `voice.convert(pcm, sample_rate=24000)` takes a complete mono S16LE clip of at least 50 ms and returns `.pcm` and `.sample_rate` at the native rate unless `output_sample_rate` is set. `voice.prepare_context(pcm, sample_rate=24000)` requires at least 8 seconds of complete mono S16LE PCM, filters it and uses its first 8 seconds on the same GPU. Pass the resulting in-memory context as `context=` to `convert()`; it can be reused with native target voices and is not saved or included in output. Only `SpeechPipeline.silero()` accepts `voice_converter=voice` for per-segment conversion before delivery at 24 kHz. Native RVC voices automatically use generated context there by default (`rvc_context=True`); set `False` to disable. The Russian voice configured on the pipeline generates context for all segments, including English; only Russian xenia has listening evidence. Generic converters are unchanged. Close the pipeline before the voice and engine. Conversion failure never falls back to the source voice.
 
 ## Stream speech from incremental text
 
@@ -180,7 +180,7 @@ accent_path, device="cuda", generation=F5Generation(),
 max_pending_chars=4096, max_pending_audio=2)` and
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
 ru_voice="xenia", en_voice="en_0", max_pending_chars=4096,
-max_pending_audio=2, voice_converter=None)` accept `str` or `Path`. Use `[f5,normalize,accent]` or
+max_pending_audio=2, voice_converter=None, rvc_context=True)` accept `str` or `Path`. `rvc_context` applies only to native RVC voices: it generates and reuses ContentVec context for the Silero segments, using the configured Russian voice for context even on English segments. Set `False` to disable; generic converters are unchanged. Use `[f5,normalize,accent]` or
 `[silero,normalize]` respectively. `pipe.sample_rate` is read-only.
 `pipe.stream(speculative=False)` creates a single active stream. `push_text(str)`
 accepts arbitrary fragments (including whitespace); right context is preserved

@@ -17,7 +17,7 @@ from lumivox_ttslab.rvc import RVC, list_voices
 root = "model/rvc"
 print([(v.id, v.name) for v in list_voices(root)])
 with RVC(root) as rvc, rvc.create("masha") as voice:
-    with SpeechPipeline.silero("model/silero/v5_6_ru.pt", device="cuda", voice_converter=voice) as pipe:
+    with SpeechPipeline.silero("model/silero/v5_6_ru.pt", device="cuda", voice_converter=voice, rvc_context=True) as pipe:
         stream = pipe.stream()
         stream.push_text("Как прошёл твой день?")
         stream.end_input()
@@ -26,6 +26,23 @@ with RVC(root) as rvc, rvc.create("masha") as voice:
 ```
 
 For standalone conversion of an existing mono S16LE clip (bytes, at least 50 ms), without any TTS backend:
+
+To reuse generated ContentVec context, prepare it once from a complete mono S16LE recording of at least 8 seconds, then pass it to any native RVC voice conversion. Only the first 8 seconds after filtering are used; preparation uses the same GPU as the RVC voice. Keep the context in memory and reuse it across target voices; it is not exported audio or a persistent cache. Conversion without `context` remains supported.
+
+```python
+from wave import open as open_wave
+from lumivox_ttslab.rvc import RVC
+
+with open_wave("input.wav", "rb") as wav:
+    assert wav.getnchannels() == 1 and wav.getsampwidth() == 2
+    sample_rate = wav.getframerate()
+    pcm = wav.readframes(wav.getnframes())
+    assert len(pcm) >= sample_rate * 8 * 2
+
+with RVC("model/rvc", device="cuda") as rvc, rvc.create("masha") as voice:
+    context = voice.prepare_context(pcm, sample_rate=sample_rate)
+    converted = voice.convert(pcm, sample_rate=sample_rate, context=context)
+```
 
 ```python
 from wave import open as open_wave
@@ -39,4 +56,4 @@ with open_wave("input.wav", "rb") as wav, RVC("model/rvc") as rvc:
         write_wav("native.wav", audio.pcm, sample_rate=audio.sample_rate)
 ```
 
-`RVC(root, *, device="cuda", logger=None)` also accepts `cuda:N`. `voices()` and `list_voices(root)` enumerate IDs and names without opening checkpoints. `create(id, *, pitch=0, index_rate=0.0, protect=0.5, rms_mix_rate=1.0)` loads and warms one generator before returning. Reuse it across requests. Pitch is integer semitones −24…24. Positive index rate (≤1) requires a matching index; no silent fallback. Lower protect (0…0.5) reduces retrieval on unvoiced frames. RMS mix 0 follows input volume, 1 keeps generated volume. `voice.sample_rate` is native. Use `output_sample_rate=24000` to resample, `cancelled=event.is_set` to raise `concurrent.futures.CancelledError` between stages. Inference is serialized per engine; repeated calls can differ. Closing the engine closes every voice. Only `SpeechPipeline.silero()` borrows the voice; close the pipeline first. Conversion runs once per completed segment, preserves original offsets and returns 24 kHz. No per-block Qwen conversion. Check for intelligible words, clean consonants and natural endings by listening; successful decoding alone is insufficient.
+`RVC(root, *, device="cuda", logger=None)` also accepts `cuda:N`. `voices()` and `list_voices(root)` enumerate IDs and names without opening checkpoints. `create(id, *, pitch=0, index_rate=0.0, protect=0.5, rms_mix_rate=1.0)` loads and warms one generator before returning. Reuse it across requests. Pitch is integer semitones −24…24. Positive index rate (≤1) requires a matching index; no silent fallback. Lower protect (0…0.5) reduces retrieval on unvoiced frames. RMS mix 0 follows input volume, 1 keeps generated volume. `voice.sample_rate` is native. Use `output_sample_rate=24000` to resample, `cancelled=event.is_set` to raise `concurrent.futures.CancelledError` between stages. Inference is serialized per engine; repeated calls can differ. Closing the engine closes every voice. Only `SpeechPipeline.silero()` borrows the voice; close the pipeline first. Conversion runs once per completed segment, preserves original offsets and returns 24 kHz. No per-block Qwen conversion. `RVCVoice.prepare_context(pcm: bytes, *, sample_rate: int) -> RVCContext` requires at least 8 seconds of complete mono S16LE PCM. It filters the input and uses its first 8 seconds on the voice's GPU. A prepared context can be reused with any target voice from the compatible native RVC setup; it remains in memory and does not change standalone conversion defaults. Check for intelligible words, clean consonants and natural endings by listening; successful decoding alone is insufficient.

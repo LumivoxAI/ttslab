@@ -42,6 +42,12 @@ class Settings:
     normalize_text: bool = False
     accent_text: bool = False
     rvc_voice: str | None = None
+    pipeline: bool = False
+    rvc_pitch: int = 0
+    rvc_index_rate: float = 0.0
+    rvc_protect: float = 0.5
+    rvc_rms_mix_rate: float = 1.0
+    rvc_context: bool = True
 
     def __post_init__(self) -> None:
         if self.ru_voice not in RU_VOICES or self.en_voice not in EN_VOICES:
@@ -56,8 +62,19 @@ class Settings:
             raise TypeError("warmup must be a bool")
         if not isinstance(self.normalize_text, bool) or not isinstance(self.accent_text, bool):
             raise TypeError("text preparation switches must be bools")
+        if not isinstance(self.rvc_context, bool):
+            raise TypeError("rvc_context must be a bool")
         if self.rvc_voice is not None and (not isinstance(self.rvc_voice, str) or not self.rvc_voice.strip()):
             raise ValueError("rvc_voice must be a non-empty voice id or None")
+        if type(self.rvc_pitch) is not int or not -24 <= self.rvc_pitch <= 24:
+            raise ValueError("Сдвиг тона должен быть целым числом от −24 до 24")
+        for name, value, maximum in (
+            ("Влияние индекса", self.rvc_index_rate, 1),
+            ("Защита согласных", self.rvc_protect, 0.5),
+            ("Громкость RVC", self.rvc_rms_mix_rate, 1),
+        ):
+            if type(value) not in (int, float) or not 0 <= value <= maximum:
+                raise ValueError(f"{name}: укажите число от 0 до {maximum}")
         if isinstance(self.max_chars, bool) or not isinstance(self.max_chars, int) or self.max_chars < 1:
             raise ValueError("max_chars must be a positive integer")
         if not isinstance(self.backend, str) or not self.backend.strip():
@@ -140,6 +157,8 @@ class Result:
     generation: QwenGeneration | F5Generation | None = None
     normalized_text: str | None = None
     accented_text: str | None = None
+    segments: tuple[tuple[int, int], ...] = ()
+    source_pcm: bytes | None = field(default=None, repr=False)
 
     lufs: float | None = field(init=False)
 
@@ -157,14 +176,18 @@ class Result:
         return self.synthesis_s / self.duration_s
 
 
-def wav(result: Result, pcm: bytes | None = None) -> bytes:
+def wav(result: Result, pcm: bytes | None = None, *, source: bool = False) -> bytes:
     """Return mono S16LE WAV bytes using the public library writer."""
     if pcm is not None and not isinstance(pcm, bytes):
         raise TypeError("pcm must be bytes or None")
+    if source:
+        if result.source_pcm is None or pcm is not None:
+            raise ValueError("Expected an original Silero recording")
+        pcm = result.source_pcm
     # write_wav requires a path; use a named temporary file so all validation
     # and WAV framing remain owned by the public writer.
     with tempfile.NamedTemporaryFile() as named:
-        write_wav(named.name, result.pcm if pcm is None else pcm, sample_rate=result.sample_rate)
+        write_wav(named.name, result.pcm if pcm is None else pcm, sample_rate=24000 if source else result.sample_rate)
         named.seek(0)
         return named.read()
 
@@ -194,11 +217,6 @@ def metadata(result: Result) -> bytes:
             "device": result.settings.device,
             "warmup": result.settings.warmup,
             "max_chars": result.settings.max_chars,
-            **(
-                {"rvc_voice": result.settings.rvc_voice}
-                if isinstance(result.settings, Settings) and result.settings.rvc_voice
-                else {}
-            ),
         },
     }
     config = result.settings
@@ -232,6 +250,18 @@ def metadata(result: Result) -> bytes:
             }
     else:
         document["english_loaded"] = result.english_loaded
+        document["settings"]["pipeline"] = config.pipeline
+        if result.segments:
+            document["segments"] = [{"start": start, "end": end} for start, end in result.segments]
+        if config.rvc_voice:
+            document["settings"].update(
+                rvc_voice=config.rvc_voice,
+                rvc_pitch=config.rvc_pitch,
+                rvc_index_rate=config.rvc_index_rate,
+                rvc_protect=config.rvc_protect,
+                rvc_rms_mix_rate=config.rvc_rms_mix_rate,
+                rvc_context=config.rvc_context,
+            )
         document["settings"]["ru_path"] = str(config.ru_path)
         if config.english_path is not None:
             document["settings"]["english_path"] = str(config.english_path)

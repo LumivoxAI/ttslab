@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Self, Final, Protocol, cast
 from pathlib import Path
 from threading import Lock
 from contextlib import suppress, nullcontext
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 from lumivox_core.logger import Logger
 
@@ -24,6 +24,26 @@ EN_VOICES: Final = tuple(f"en_{i}" for i in range(118))
 _WORD = re.compile(r"[a-zA-Z]+|(?:\+(?=[аеёиоуыэюяАЕЁИОУЫЭЮЯ]))?[а-яА-ЯёЁ]+")
 _DIGITS = "ноль один два три четыре пять шесть семь восемь девять".split()
 _UNSUPPORTED = "Не могу озвучить этот фрагмент."
+
+
+def _context_pcm(render: Callable[[str], bytes]) -> bytes:
+    # Keep clause boundaries independent of the incremental text segmenter.
+    parts = []
+    size = 0
+    for phrase in (
+        "Сегодня днём в Москве около пяти градусов тепла,",
+        "облачно, временами небольшой дождь.",
+        "К вечеру похолодает до двух градусов,",
+        "а ночью температура опустится до минус трёх.",
+        "На дорогах возможна гололедица.",
+        "Если собираешься возвращаться поздно, лучше возьми тёплую куртку.",
+    ):
+        part = render(phrase)
+        parts.append(part)
+        size += len(part)
+        if size >= 8 * SileroTTS.sample_rate * 2:
+            break
+    return b"".join(parts)
 
 
 class _RussianPart(Protocol):
@@ -146,6 +166,10 @@ class SileroTTS:
             # PackageImporter modules form cycles. Do not flush other users' CUDA cache.
             gc.collect()
 
+    def _context_pcm(self, ru_voice: str) -> bytes:
+        with self._lock:
+            return _context_pcm(lambda text: self._render(ru_voice, text, 60 * self.sample_rate))
+
     def _render(
         self, speaker: str, text: str, remaining: int, *, ru_voice: str = "xenia", prepared: bool = False
     ) -> bytes:
@@ -160,8 +184,8 @@ class SileroTTS:
                 speaker, text = ru_voice, "Английский голос не установлен."
             else:
                 model = self._english
-        elif not re.search("[а-яА-Я]", text) or len(text) > self._max_chars:
-            # Silero excludes even standalone ё. Digit expansion can exceed the limit.
+        elif not re.search("[а-яА-Я]", text):
+            # Silero excludes even standalone ё.
             text = _UNSUPPORTED
             prepared = False
         # CUDA JIT specialization fails on complex tensors (pytorch/pytorch#156814).
@@ -201,6 +225,9 @@ class SileroTTS:
         remaining = 60 * self.sample_rate
         for language, phrase in _phrases(text):
             speaker = en_voice if language == "en" else ru_voice
+            if len(phrase) > self._max_chars:  # Digit expansion can exceed the input limit.
+                phrase = _UNSUPPORTED
+                prepared = False
             with self._lock:
                 pcm = self._render(speaker, phrase, remaining, ru_voice=ru_voice, prepared=prepared)
             remaining -= len(pcm) // 2
