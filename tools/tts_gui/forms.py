@@ -3,6 +3,7 @@ import tomllib
 from pathlib import Path
 
 from lumivox_ttslab import PronunciationRule, RussianPronunciation
+from lumivox_ttslab.rvc import Precision
 from lumivox_ttslab.pronunciation import Stress
 
 from .results import F5_MODELS, DEFAULT_F5_MODEL, Settings, F5Settings, QwenSettings
@@ -142,6 +143,7 @@ def settings(
     rvc_protect: float | None = 0.5,
     rvc_rms_mix_rate: float | None = 1.0,
     rvc_context: bool = True,
+    rvc_precision: Precision = Precision.AMP_FP16,
     stress: Stress = "auto",
     rules: bool = True,
     domain: tuple[PronunciationRule, ...] = (),
@@ -181,4 +183,5 @@ def settings(
         rvc_protect=rvc_protect,
         rvc_rms_mix_rate=rvc_rms_mix_rate,
         rvc_context=rvc_context,
+        rvc_precision=rvc_precision,
     )

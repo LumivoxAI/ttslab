@@ -13,6 +13,7 @@ from numpy.typing import NDArray
 from transformers import HubertModel
 
 from . import _rvc_pitch, _rvc_generator
+from .rvc import Precision
 
 _RATE = 16_000
 _HOP = 160
@@ -61,7 +62,14 @@ class _Retrieval:
 
 class Model:
     def __init__(
-        self, path: Path, device: torch.device, pitch: int, index_rate: float, protect: float, rms_mix_rate: float
+        self,
+        path: Path,
+        device: torch.device,
+        pitch: int,
+        index_rate: float,
+        protect: float,
+        rms_mix_rate: float,
+        precision: Precision,
     ) -> None:
         self.generator, self.rate = _rvc_generator.load(path / "model.pth", device)
         self.retrieval = _Retrieval(path / "model.index") if index_rate else None
@@ -69,6 +77,7 @@ class Model:
         self.index_rate = index_rate
         self.protect = protect
         self.rms_mix_rate = rms_mix_rate
+        self.precision = precision
 
 
 def _envelope(samples: _Wave, rate: int, size: int) -> torch.Tensor:
@@ -146,9 +155,10 @@ class Engine:
             weight = torch.where(f0 < 1, model.protect, 1.0).unsqueeze(-1)
             features = features * weight + original.repeat_interleave(2, dim=1) * (1 - weight)
         lengths = torch.tensor([length], device=self.device)
-        waveform = model.generator.infer(features, lengths, coarse[:, :length], f0, self.speaker)
+        with torch.autocast("cuda", dtype=torch.float16, enabled=model.precision is Precision.AMP_FP16):
+            waveform = model.generator.infer(features, lengths, coarse[:, :length], f0, self.speaker)
         # Drop the reflected second on each side, not real leading/trailing silence.
-        result: _Wave = waveform[0, 0, model.rate : -model.rate].cpu().numpy()
+        result: _Wave = waveform[0, 0, model.rate : -model.rate].float().cpu().numpy()
         check()
         return result
 
@@ -164,7 +174,7 @@ class Engine:
         source = _source(pcm, sample_rate)
         padded = np.pad(source, _RATE, mode="reflect")
         check()
-        with torch.inference_mode():
+        with torch.inference_mode(), torch.autocast("cuda", enabled=False):
             pitch = self.predictor.infer_from_audio(padded, thred=0.03)[: len(padded) // _HOP]
             check()
             pitch *= model.pitch_ratio

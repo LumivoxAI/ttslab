@@ -122,6 +122,10 @@
 </select>
             </label>
             <div class="form-grid">
+              <label>Точность вычислений<select id="rvc-precision">
+                <option value="amp_fp16">FP16 (смешанная)</option>
+                <option value="fp32">FP32 (полная)</option>
+              </select></label>
               <label class="check">
 <input id="rvc-context" type="checkbox" checked> Контекст ContentVec</label>
               <label>Тон, полутоны<input id="rvc-pitch" type="number" min="-24" max="24">

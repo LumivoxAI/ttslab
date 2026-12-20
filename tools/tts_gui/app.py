@@ -18,7 +18,7 @@ from lumivox_core.logger import LoggingConfig, get_logger, shutdown_logging, con
 
 from lumivox_ttslab import Reading
 from lumivox_ttslab.f5 import F5Generation
-from lumivox_ttslab.rvc import VoiceInfo, list_voices, default_voice
+from lumivox_ttslab.rvc import Precision, VoiceInfo, list_voices, default_voice
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 from lumivox_ttslab.pronunciation import Stress
@@ -75,6 +75,7 @@ def _config(config: Config) -> dict[str, Any]:
             "rvc_protect": config.rvc_protect,
             "rvc_rms_mix_rate": config.rvc_rms_mix_rate,
             "rvc_context": config.rvc_context,
+            "rvc_precision": config.rvc_precision.value,
             "pronunciation": _profile(config),
         }
     if isinstance(config, F5Settings):
@@ -162,6 +163,11 @@ def _make_config(root: Path, raw: Any) -> Config:
         boolean_fields = ("warmup", "normalize_text", "pipeline", "rvc_context")
         if any(key in raw and not isinstance(raw[key], bool) for key in boolean_fields):
             raise ValueError("Проверьте переключатели Silero и RVC")
+        precision_value = _string_setting(raw, "rvc_precision", Precision.AMP_FP16.value)
+        try:
+            rvc_precision = Precision(precision_value)
+        except ValueError:
+            raise ValueError("Выберите точность вычислений RVC") from None
         return settings(
             root,
             _string_setting(raw, "ru_path", "model/silero/v5_6_ru.pt"),
@@ -179,6 +185,7 @@ def _make_config(root: Path, raw: Any) -> Config:
             rvc_protect=raw.get("rvc_protect", 0.5),
             rvc_rms_mix_rate=raw.get("rvc_rms_mix_rate", 1.0),
             rvc_context=raw.get("rvc_context", True),
+            rvc_precision=rvc_precision,
             stress=stress,
             rules=rules,
             domain=domain,

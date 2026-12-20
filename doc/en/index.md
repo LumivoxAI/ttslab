@@ -136,6 +136,9 @@ consistently by the adapter.
 
 ## RVC voice conversion
 
+`Precision` is a strict `enum.Enum`: `Precision.AMP_FP16.value == "amp_fp16"` (default) and `Precision.FP32.value == "fp32"`. Pass it to `rvc.create("masha", precision=Precision.FP32)` or change the mutable `voice.precision` property at runtime without reloading the voice. Only generator inference uses CUDA FP16 autocast; generator weights, ContentVec and RMVPE remain FP32. No static conversion or automatic fallback occurs. The GUI dropdown is «Точность вычислений». The blind precision comparison covered Masha only, with whole segments and no index. See the [RVC API and runnable example](../llm/lumivox-ttslab/references/rvc.md).
+
+
 Install `uv add '/path/to/ttslab[rvc]'` for CUDA, adding `rvc-index` only for FAISS retrieval. [Artifact setup and runnable examples](../llm/lumivox-ttslab/references/rvc.md) cover `contentvec/`, `rmvpe/rmvpe.pt` and `voices/<id>/model.pth` under `model/rvc/` (v2 F0 HiFi-GAN, 40 or 48 kHz). Optional files: `voice.toml` with `name` and `model.index`. Use only trusted artifacts.
 
 Conversion is opt-in. `default_voice(root)` from `lumivox_ttslab.rvc` resolves the same `VoiceInfo` as `rvc.create()` selects: set `default_voice = "masha"` in `model/rvc/config.toml`, or omit the file to take the first installed ID in lexical order. Invalid configuration or an empty catalog raises an error. An explicit ID bypasses the default.

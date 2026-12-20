@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import tomllib
+from enum import Enum
 from types import TracebackType
 from typing import TYPE_CHECKING, Self, Final
 from pathlib import Path
@@ -20,6 +21,18 @@ if TYPE_CHECKING:
     import torch
 
     from ._rvc import Model
+
+
+class Precision(Enum):
+    """CUDA compute policy for the RVC generator only."""
+
+    AMP_FP16 = "amp_fp16"
+    FP32 = "fp32"
+
+
+def _check_precision(precision: Precision) -> None:
+    if not isinstance(precision, Precision):
+        raise TypeError("precision must be a Precision member")
 
 
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
@@ -110,8 +123,10 @@ class RVC:
         index_rate: float = 0.0,
         protect: float = 0.5,
         rms_mix_rate: float = 1.0,
+        precision: Precision = Precision.AMP_FP16,
     ) -> RVCVoice:
         """Load the named or default generator. Positive index_rate requires FAISS and model.index."""
+        _check_precision(precision)
         if voice_id is None:
             voice_id = default_voice(self._root).id
         if not voice_id or Path(voice_id).name != voice_id or voice_id == "..":
@@ -135,7 +150,7 @@ class RVC:
                 raise FileNotFoundError(path / "model.index")
             from ._rvc import Model
 
-            model = Model(path, self._engine.device, pitch, index_rate, protect, rms_mix_rate)
+            model = Model(path, self._engine.device, pitch, index_rate, protect, rms_mix_rate, precision)
             self._engine.warmup(model)
             voice = RVCVoice(self, voice_id, model)
             self._voices.add(voice)
@@ -166,6 +181,22 @@ class RVCVoice:
         self.sample_rate: Final = model.rate
         self._owner = owner
         self._model: Model | None = model
+
+    @property
+    def precision(self) -> Precision:
+        """Generator policy. Changes wait for current inference without reloading weights."""
+        model = self._model
+        if model is None:
+            raise RuntimeError("RVCVoice is closed")
+        return model.precision
+
+    @precision.setter
+    def precision(self, value: Precision) -> None:
+        _check_precision(value)
+        with self._owner._lock:
+            if self._model is None:
+                raise RuntimeError("RVCVoice is closed")
+            self._model.precision = value
 
     def prepare_context(self, pcm: bytes, *, sample_rate: int) -> RVCContext:
         """Prepare the first eight seconds of a mono S16LE recording for ContentVec only."""

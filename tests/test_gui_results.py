@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from lumivox_ttslab import NormalizationResult
+from lumivox_ttslab.rvc import Precision
 from tools.tts_gui.results import Result, Settings, wav, match, metadata
 
 
@@ -46,6 +47,8 @@ def test_settings_validation() -> None:
         Settings(ru_path=Path("ru.pt"), max_chars=0)
     with pytest.raises(ValueError, match="device"):
         Settings(ru_path=Path("ru.pt"), device=" ")
+    with pytest.raises(ValueError, match="точность вычислений"):
+        Settings(ru_path=Path("ru.pt"), rvc_precision="fp32")  # type: ignore[arg-type]
 
 
 def test_result_is_immutable_and_derives_audio_properties() -> None:
@@ -82,8 +85,11 @@ def test_metadata_round_trips_exact_snapshot_and_omits_unavailable_lufs() -> Non
     assert data["ttslab_version"]
     assert data["settings"]["ru_path"] == "weights/ru.pt"
     assert "rvc_context" not in data["settings"]
+    assert "rvc_precision" not in data["settings"]
     rvc = result()
-    rvc_settings = Settings(ru_path=Path("weights/ru.pt"), rvc_voice="voice-a", rvc_context=False)
+    rvc_settings = Settings(
+        ru_path=Path("weights/ru.pt"), rvc_voice="voice-a", rvc_context=False, rvc_precision=Precision.FP32
+    )
     rvc = Result(
         rvc.text,
         rvc_settings,
@@ -95,7 +101,9 @@ def test_metadata_round_trips_exact_snapshot_and_omits_unavailable_lufs() -> Non
         rvc.english_loaded,
         stem="rvc-run",
     )
-    assert tomllib.loads(metadata(rvc).decode("utf-8"))["settings"]["rvc_context"] is False
+    rvc_metadata = tomllib.loads(metadata(rvc).decode("utf-8"))
+    assert rvc_metadata["settings"]["rvc_context"] is False
+    assert rvc_metadata["settings"]["rvc_precision"] == rvc_settings.rvc_precision.value
     assert data["sample_rate"] == 24000
     assert data["duration_s"] == 1.0
     assert data["lufs"] == pytest.approx(run.lufs)

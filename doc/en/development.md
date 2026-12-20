@@ -94,6 +94,8 @@ The local HTML/CSS/JavaScript UI uses FastAPI, Uvicorn and WebSockets (dev group
 Silero starts with RVC enabled, using `default_voice` from `model/rvc/config.toml`
 or the first installed ID if that file is absent. Restart after catalog changes.
 Disable RVC explicitly for CPU-only synthesis; no silent fallback.
+In «Точность вычислений», switch the RVC generator from mixed FP16 (default)
+to FP32 without reloading the voice. History and TOML retain the selection.
 The dev group also supplies tomli-w and loudness. Use the same trusted weights
 as the model tests; English is optional. Paths in the Russian UI are server-local,
 relative to the data root. Edit `tools/tts_gui/phrases.toml` (`[[phrases]]`, unique

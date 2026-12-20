@@ -14,6 +14,7 @@ from lumivox_core.logger import Logger
 from tools.tts_gui import controller
 from lumivox_ttslab import Reading, RussianPronunciation
 from lumivox_ttslab.f5 import F5Generation
+from lumivox_ttslab.rvc import Precision
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import SileroTTS
 from tools.tts_gui.results import Config, Result, Settings, F5Settings, QwenSettings, metadata
@@ -260,7 +261,7 @@ def test_model_reused_for_preload_and_generation(
 ) -> None:
     _, loaded = run(ctl, "load", settings)
     assert loaded is None
-    _, result = run(ctl, "generate", settings, "Привет")
+    _, result = run(ctl, "generate", replace(settings, rvc_precision=Precision.FP32), "Привет")
     assert result is not None
     assert len(fake_silero.instances) == 1
     assert isinstance(fake_silero.instances[0].calls[0], Reading)

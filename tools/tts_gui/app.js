@@ -135,6 +135,7 @@
         rvc_protect: num("rvc-protect"),
         rvc_rms_mix_rate: num("rvc-rms"),
         rvc_context: bool("rvc-context"),
+        rvc_precision: chosen("rvc-precision"),
         max_chars: num("limit"),
         ...common,
       };
@@ -250,6 +251,7 @@
       "pipeline": d.pipeline,
       "rvc-enabled": d.rvc_enabled ?? true,
       "rvc-context": d.rvc_context,
+      "rvc-precision": d.rvc_precision,
       "rvc-pitch": d.rvc_pitch,
       "rvc-index": d.rvc_index_rate,
       "rvc-protect": d.rvc_protect,
@@ -563,6 +565,7 @@
         "rvc-protect": c.rvc_protect,
         "rvc-rms": c.rvc_rms_mix_rate,
         "rvc-context": c.rvc_context,
+        "rvc-precision": c.rvc_precision,
         "f5-model": c.model,
         "f5-reference": c.reference,
         "f5-device": c.device,
@@ -610,7 +613,7 @@
       ? `${config.model || ""} · ${config.reference || ""}`
       : `${config.ru_voice || ""} / ${config.en_voice || ""}${config.pipeline ? " · SpeechPipeline" : ""}${
         config.rvc_voice
-          ? ` · RVC ${config.rvc_voice} · тон ${config.rvc_pitch} · индекс ${config.rvc_index_rate} · защита ${config.rvc_protect} · RMS mix ${config.rvc_rms_mix_rate} · ContentVec-контекст ${
+          ? ` · RVC ${config.rvc_voice} · ${config.rvc_precision === "fp32" ? "FP32" : "FP16"} · тон ${config.rvc_pitch} · индекс ${config.rvc_index_rate} · защита ${config.rvc_protect} · RMS mix ${config.rvc_rms_mix_rate} · ContentVec-контекст ${
             config.rvc_context ? "вкл." : "выкл."
           }`
           : ""

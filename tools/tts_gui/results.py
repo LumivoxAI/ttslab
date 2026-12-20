@@ -22,6 +22,7 @@ from lumivox_ttslab import (
     normalize_loudness,
 )
 from lumivox_ttslab.f5 import F5Generation
+from lumivox_ttslab.rvc import Precision
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 
@@ -54,6 +55,7 @@ class Settings:
     rvc_protect: float = 0.5
     rvc_rms_mix_rate: float = 1.0
     rvc_context: bool = True
+    rvc_precision: Precision = Precision.AMP_FP16
     pronunciation: RussianPronunciation = field(default_factory=RussianPronunciation.silero)
 
     def __post_init__(self) -> None:
@@ -73,6 +75,8 @@ class Settings:
             raise TypeError("pronunciation must be RussianPronunciation")
         if not isinstance(self.rvc_context, bool):
             raise TypeError("rvc_context must be a bool")
+        if not isinstance(self.rvc_precision, Precision):
+            raise ValueError("Выберите точность вычислений RVC")
         if self.rvc_voice is not None and (not isinstance(self.rvc_voice, str) or not self.rvc_voice.strip()):
             raise ValueError("rvc_voice must be a non-empty voice id or None")
         if type(self.rvc_pitch) is not int or not -24 <= self.rvc_pitch <= 24:
@@ -288,6 +292,7 @@ def metadata(result: Result) -> bytes:
                 rvc_protect=config.rvc_protect,
                 rvc_rms_mix_rate=config.rvc_rms_mix_rate,
                 rvc_context=config.rvc_context,
+                rvc_precision=config.rvc_precision.value,
             )
         document["settings"]["ru_path"] = str(config.ru_path)
         if config.english_path is not None:

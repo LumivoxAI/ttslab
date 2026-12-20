@@ -66,6 +66,12 @@ def test_operations_require_session_and_finish_before_reply(tmp_path: Path, monk
             assert socket.receive_json() == {"type": "ready", "owner": "test-owner-1"}
             socket.send_json({"type": "ping"})
             assert socket.receive_json() == {"type": "pong"}
+            for invalid in ("fp16", "FP32", 1, None):
+                request = {**body, "settings": {"backend": "silero", "rvc_precision": invalid}}
+                assert (
+                    client.post("/api/operations", json=request, headers={"origin": "http://127.0.0.1"}).status_code
+                    == 422
+                )
             response = client.post("/api/operations", json=body, headers={"origin": "http://127.0.0.1"})
             assert response.status_code == 200
             assert response.json() == {"accepted": True, "stem": None}

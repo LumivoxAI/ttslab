@@ -13,7 +13,7 @@ from lumivox_core.logger import Logger
 
 from lumivox_ttslab import Reading, SpeechStream, SpeechPipeline, RussianPronunciation
 from lumivox_ttslab.f5 import F5TTS, F5Generation
-from lumivox_ttslab.rvc import RVC, RVCVoice, RVCContext, ConvertedAudio
+from lumivox_ttslab.rvc import RVC, RVCVoice, Precision, RVCContext, ConvertedAudio
 from lumivox_ttslab.qwen import QwenTTS, QwenGeneration
 from lumivox_ttslab.accent import RussianAccent
 from lumivox_ttslab.silero import SileroTTS, _context_pcm
@@ -554,6 +554,7 @@ class Controller:
             rvc_protect=0.5,
             rvc_rms_mix_rate=1.0,
             rvc_context=True,
+            rvc_precision=Precision.AMP_FP16,
         )
 
     def _construct(self, settings: Config) -> SileroTTS | QwenTTS | F5TTS | _Pipeline:
@@ -640,6 +641,8 @@ class Controller:
             voice = self._create_voice(config, attempt)
             self._voice_key = key
         assert voice is not None
+        if not loaded and voice.precision is not config.rvc_precision:
+            voice.precision = config.rvc_precision
         if config.rvc_context and instance.context_voice != config.ru_voice:
             self._check_cancelled(attempt)
             model = instance.model
@@ -665,6 +668,7 @@ class Controller:
             index_rate=config.rvc_index_rate,
             protect=config.rvc_protect,
             rms_mix_rate=config.rvc_rms_mix_rate,
+            precision=config.rvc_precision,
         )
         return self._rvc_voice
 

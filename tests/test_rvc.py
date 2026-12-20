@@ -6,7 +6,7 @@ from concurrent.futures import CancelledError
 import pytest
 
 from lumivox_ttslab import SpeechPipeline
-from lumivox_ttslab.rvc import RVC, VoiceInfo, list_voices, default_voice
+from lumivox_ttslab.rvc import RVC, Precision, VoiceInfo, list_voices, default_voice
 
 DATA = Path(os.environ.get("TTSLAB_DATA", Path(__file__).resolve().parents[2] / "data"))
 
@@ -38,6 +38,7 @@ def test_invalid_default_never_selects_another_voice(tmp_path: Path, config: str
 
 @pytest.mark.model
 def test_live_conversion_and_borrowed_voice() -> None:
+    import numpy as np
     import torch
 
     with RVC(DATA / "model/rvc") as rvc:
@@ -45,6 +46,8 @@ def test_live_conversion_and_borrowed_voice() -> None:
             rvc.create("natalia", index_rate=0.5)
         with pytest.raises(ValueError):
             rvc.create("../masha")
+        with pytest.raises(TypeError, match="Precision"):
+            rvc.create("masha", precision="fp32")  # type: ignore[arg-type]
         voice = rvc.create("natalia")
         for size in (8 * 24000 * 2 - 2, 8 * 24000 * 2 + 1):
             with pytest.raises(ValueError, match="8 seconds"):
@@ -74,6 +77,22 @@ def test_live_conversion_and_borrowed_voice() -> None:
                 assert output.sample_rate == 40000 and max(array("h", output.pcm)) > 500
             with pytest.raises(RuntimeError, match="closed"):
                 other.convert(clip.pcm, sample_rate=24000)
+        with rvc.create("masha", precision=Precision.FP32) as full:
+            with pytest.raises(TypeError, match="Precision"):
+                full.precision = "amp_fp16"  # type: ignore[assignment]
+            assert full.precision is Precision.FP32
+            with torch.autocast("cuda", dtype=torch.float16):
+                reference = full.convert(clip.pcm, sample_rate=24000)
+            with rvc.create("masha") as switched:
+                switched.precision = Precision.FP32
+                actual = switched.convert(clip.pcm, sample_rate=24000)
+                assert actual.sample_rate == reference.sample_rate
+                delta = np.frombuffer(actual.pcm, "<i2").astype(float) - np.frombuffer(reference.pcm, "<i2")
+                assert np.mean(delta**2) ** 0.5 < 2
+                switched.precision = Precision.AMP_FP16
+                assert max(array("h", switched.convert(clip.pcm, sample_rate=24000).pcm)) > 500
+        with pytest.raises(RuntimeError, match="closed"):
+            full.precision = Precision.AMP_FP16
         with rvc.create("masha", index_rate=0.5, pitch=2, protect=0.33, rms_mix_rate=0.5) as indexed:
             shifted = indexed.convert(clip.pcm, sample_rate=24000, output_sample_rate=24000)
             assert shifted.sample_rate == 24000 and max(array("h", shifted.pcm)) > 500

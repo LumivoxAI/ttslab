@@ -138,6 +138,9 @@ speed 0.3–2 и steps 4–64. `synthesize` принимает `cancel` типа
 
 ## Конвертация голоса RVC
 
+`Precision` — строгий `enum.Enum`: `Precision.AMP_FP16.value == "amp_fp16"` (по умолчанию), `Precision.FP32.value == "fp32"`. Передайте значение в `rvc.create("masha", precision=Precision.FP32)` или меняйте изменяемое свойство `voice.precision` во время работы без перезагрузки голоса. Только инференс генератора использует CUDA FP16 autocast; веса генератора, ContentVec и RMVPE остаются FP32. Статического преобразования и автоматического fallback нет. В GUI есть список «Точность вычислений». Режимы точности сравнивали на слух только на Маше, на целых сегментах без индекса. См. [API RVC и исполняемый пример](../llm/lumivox-ttslab/references/rvc.md).
+
+
 Установите `uv add '/path/to/ttslab[rvc]'` для CUDA, добавив `rvc-index` только для поиска по индексу. [Подготовьте файлы и проверьте конвертацию](../llm/lumivox-ttslab/references/rvc.md): в `model/rvc/` нужны `contentvec/`, `rmvpe/rmvpe.pt` и `voices/<id>/model.pth` (RVC v2, F0, HiFi-GAN, 40 или 48 кГц). `voice.toml` с полем `name` и `model.index` необязательны. Используйте только доверенные файлы.
 
 Конвертацию включает клиент. `default_voice(root)` из `lumivox_ttslab.rvc` возвращает `VoiceInfo` для голоса, который загрузит `rvc.create()` без аргументов. Задайте `default_voice = "masha"` в `model/rvc/config.toml`. Без файла выбирается первый установленный ID в лексикографическом порядке. Ошибочный конфиг или пустой каталог вызывают ошибку. Явный ID обходит выбор по умолчанию.

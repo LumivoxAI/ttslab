@@ -10,6 +10,8 @@ The local HTML/CSS/JavaScript UI uses FastAPI, Uvicorn and WebSockets (dev group
 Silero starts with RVC enabled, using `default_voice` from `model/rvc/config.toml`
 or the first installed ID if that file is absent. Restart after catalog changes.
 Disable RVC explicitly for CPU-only synthesis; no silent fallback.
+«Точность вычислений» switches the RVC generator between mixed FP16 (default)
+and FP32 without reloading weights. History and TOML retain the selection.
 The Silero panel supports «SpeechPipeline · обработка сегментами» to compare completed whole-clip inference with the actual `SpeechPipeline.silero()` path. Pipeline mode forces normalization and warmup on and keeps the selected pronunciation profile, then feeds the original text once and collects complete converted segments before playback. It is not realtime. Segment character offsets are included in TOML. Select a voice converter and set pitch, index rate, protection and RMS mix controls; requires CUDA and the [RVC catalog](rvc.md) at startup. The GUI `rvc_context` setting defaults to `true` and applies only with an RVC voice, in both whole-clip and pipeline modes; set it to `false` to disable generated ContentVec context. WAV can export either converted output or 24 kHz source PCM; the original whole-clip mode remains at the voice's native rate.
 
 Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.
