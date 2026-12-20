@@ -84,11 +84,10 @@ def test_metadata_round_trips_exact_snapshot_and_omits_unavailable_lufs() -> Non
     assert data["model"]["ru_voice"] == "xenia" and "en_voice" not in data["model"]
     assert data["ttslab_version"]
     assert data["settings"]["ru_path"] == "weights/ru.pt"
-    assert "rvc_context" not in data["settings"]
     assert "rvc_precision" not in data["settings"]
     rvc = result()
     rvc_settings = Settings(
-        ru_path=Path("weights/ru.pt"), rvc_voice="voice-a", rvc_context=False, rvc_precision=Precision.FP32
+        ru_path=Path("weights/ru.pt"), device="cuda:0", rvc_voice="voice-a", rvc_precision=Precision.FP32
     )
     rvc = Result(
         rvc.text,
@@ -102,7 +101,7 @@ def test_metadata_round_trips_exact_snapshot_and_omits_unavailable_lufs() -> Non
         stem="rvc-run",
     )
     rvc_metadata = tomllib.loads(metadata(rvc).decode("utf-8"))
-    assert rvc_metadata["settings"]["rvc_context"] is False
+    assert rvc_metadata["settings"]["rvc_voice"] == "voice-a"
     assert rvc_metadata["settings"]["rvc_precision"] == rvc_settings.rvc_precision.value
     assert data["sample_rate"] == 24000
     assert data["duration_s"] == 1.0

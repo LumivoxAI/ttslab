@@ -3,7 +3,6 @@
 from types import TracebackType
 from typing import Self
 from pathlib import Path
-from functools import partial
 from threading import Event, Thread, Condition
 from collections import deque
 from dataclasses import dataclass
@@ -11,9 +10,9 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import CancelledError
 
 from .f5 import F5Generation
-from .rvc import RVCVoice, RVCContext
+from .rvc import RVCVoice
 from .accent import RussianAccent
-from ._speech import Attempt, Renderer, BusyError, SynthesisError, VoiceConverter
+from ._speech import Attempt, Renderer, BusyError, SynthesisError
 from ._segments import boundary, prepare_segment
 from .pronunciation import Reading, RussianPronunciation
 
@@ -158,40 +157,6 @@ class SpeechStream(Iterator[Audio]):
             start = offset
 
 
-class _ConvertedRenderer:
-    def __init__(self, renderer: Renderer, converter: VoiceConverter, context: RVCContext | None = None) -> None:
-        self._renderer = renderer
-        self._convert = converter.convert
-        if context is not None and isinstance(converter, RVCVoice):
-            self._convert = partial(converter.convert, context=context)
-
-    @property
-    def sample_rate(self) -> int:
-        return 24000
-
-    def prepare(self, text: str, *, final: bool = True) -> Reading:
-        return self._renderer.prepare(text, final=final)
-
-    def render(self, prepared: Reading, cancel: Event) -> bytes:
-        pcm = self._renderer.render(prepared, cancel)
-        if cancel.is_set():
-            raise CancelledError
-        converted = self._convert(
-            pcm,
-            sample_rate=self._renderer.sample_rate,
-            output_sample_rate=24000,
-            cancelled=cancel.is_set,
-        )
-        if cancel.is_set():
-            raise CancelledError
-        if converted.sample_rate != 24000:
-            raise SynthesisError("Voice converter must return 24000 Hz audio")
-        return converted.pcm
-
-    def close(self) -> None:
-        self._renderer.close()
-
-
 class SpeechPipeline:
     """Use f5() or silero() and close the pipeline after the last attempt."""
 
@@ -265,47 +230,40 @@ class SpeechPipeline:
         en_voice: str = "en_0",
         max_pending_chars: int = 4096,
         max_pending_audio: int = 2,
-        voice_converter: VoiceConverter | None = None,
-        rvc_context: bool = True,
+        voice_converter: RVCVoice | None = None,
         windowed: bool = False,
     ) -> Self:
-        """Prepare source speech at setup for native RVC voices unless rvc_context is disabled."""
+        """Optionally borrow an RVC voice for whole Russian xenia segments on CUDA."""
         from ._silero_renderer import SileroRenderer
 
-        if windowed and voice_converter is not None and not isinstance(voice_converter, RVCVoice):
-            raise ValueError("Windowed conversion requires a native RVCVoice")
+        bridge = voice_converter
+        if bridge is not None:
+            if windowed or english_path is not None or ru_voice != "xenia":
+                raise ValueError("Silero bridge requires whole Russian xenia segments without english_path")
+            bridge._check_bridge(device)
         source = SileroRenderer(
             ru_path,
             english_path=english_path,
             device=device,
             ru_voice=ru_voice,
             en_voice=en_voice,
+            bridge=bridge,
             pronunciation=pronunciation,
             accent_path=accent_path,
             accent=accent,
         )
-        renderer: Renderer = source
-        context = None
         try:
             if windowed:
                 source.warm_windows()
-            if voice_converter is not None:
-                if rvc_context and isinstance(voice_converter, RVCVoice):
-                    context = voice_converter.prepare_context(source.context_pcm(), sample_rate=source.sample_rate)
-                if not windowed:
-                    renderer = _ConvertedRenderer(source, voice_converter, context)
+            if bridge is not None:
+                source.warm_bridge()
         except BaseException:
             source.close()
             raise
-        pipe = cls(renderer, max_pending_chars=max_pending_chars, max_pending_audio=max_pending_audio)
+        pipe = cls(source, max_pending_chars=max_pending_chars, max_pending_audio=max_pending_audio)
         pipe._prefer_clause = True
         if windowed:
-            if isinstance(voice_converter, RVCVoice):
-                from ._rvc_windows import converted_blocks
-
-                pipe._blocks = partial(converted_blocks, source, voice_converter, context)
-            else:
-                pipe._blocks = source.blocks
+            pipe._blocks = source.blocks
         return pipe
 
     def stream(self, *, speculative: bool = False) -> SpeechStream:

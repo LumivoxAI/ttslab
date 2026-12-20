@@ -112,12 +112,9 @@
             <button id="reset-silero" class="quiet">Сбросить</button>
             <p
               class="muted">Моно S16LE, 24 кГц · без внешней обработки текста. Без нормализации числа могут пропасть. Без автоматических ударений их расставляет Silero.</p>
+            <h3>RVC · русский голос Xenia на CUDA</h3>
             <label class="check">
-<input id="pipeline" type="checkbox"> SpeechPipeline · обработка сегментами</label>
-            <p class="muted">Сравнивает обработку целого текста с сегментной SpeechPipeline.</p>
-            <h3>RVC · обработка после синтеза, CUDA</h3>
-            <label class="check">
-<input id="rvc-enabled" type="checkbox"> Включить RVC</label>
+<input id="rvc-enabled" type="checkbox"> Silero → RVC</label>
             <label>Голос RVC<select id="rvc-voice">
 </select>
             </label>
@@ -126,20 +123,15 @@
                 <option value="amp_fp16">FP16 (смешанная)</option>
                 <option value="fp32">FP32 (полная)</option>
               </select></label>
-              <label class="check">
-<input id="rvc-context" type="checkbox" checked> Контекст ContentVec</label>
               <label>Тон, полутоны<input id="rvc-pitch" type="number" min="-24" max="24">
               </label>
               <label>Индекс<input id="rvc-index" type="number" min="0" max="1" step=".05">
               </label>
               <label>Защита<input id="rvc-protect" type="number" min="0" max=".5" step=".05">
               </label>
-              <label>RMS mix<input id="rvc-rms" type="number" min="0" max="1" step=".05">
-              </label>
             </div>
             <p id="rvc-error" class="error"></p>
-            <p
-              class="muted">Индекс &gt; 0 требует model.index. Защита действует только с индексом: 0 — максимум, 0,5 — выключена. RMS mix: 0 — динамика Silero, 1 — динамика RVC.</p>
+            <p id="rvc-help" class="muted">Индекс &gt; 0 требует model.index. Защита действует только с индексом: 0 — максимум, 0,5 — выключена.</p>
           </section>
           <section class="card" id="f5">
             <h2>F5</h2>

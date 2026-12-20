@@ -87,14 +87,17 @@ class SuffixModel:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.model, name)
 
-    def render(self, left: str, text: str, *, windowed: bool = False, **kwargs: Any) -> Any:
+    def render(self, left: str, text: str, *, windowed: bool = False, states_only: bool = False, **kwargs: Any) -> Any:
         # The adapter lock covers the entire temporary substitution.
         self.expected = (_words(left), _words(text)) if left else None
-        self.windowed = windowed
+        self.windowed = windowed or states_only
         self.package.models[0] = self
         try:
             return self.package.apply_tts(text=f"{left} {text}" if left else text, **kwargs)
         except _Planned as plan:
+            if states_only:
+                frames, skip = plan.args
+                return frames[0, :, skip:].T
             return _windows(self.model.vocoder, *plan.args)
         finally:
             self.package.models[0] = self.model

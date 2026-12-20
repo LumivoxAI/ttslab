@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Сравнение голосов · TTSlab</title>
+<style>
+:root{color-scheme:dark;font:17px/1.5 system-ui;background:#111720;color:#e5edf5}body{max-width:780px;margin:6vh auto;padding:0 18px}h1{font-size:1.55rem;min-height:3em}header,nav,.players,.votes{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}progress{width:100%;accent-color:#66d5b9}button,input{font:inherit;border:1px solid #475367;background:#1d2634;color:inherit;padding:.65rem .95rem;border-radius:10px}button{cursor:pointer}button:hover,button:focus-visible{border-color:#66d5b9}button.selected{background:#80e1ca;color:#101822}button:disabled{opacity:.45}input{width:100%;box-sizing:border-box;margin:18px 0}audio{display:block;width:100%;margin-top:8px}label{flex:1 1 270px;background:#1b2431;border-radius:14px;padding:16px}strong{color:#82e8ce}small{color:#a7bacd}#status{margin-top:18px;color:#83dfca}
+</style>
+<header><strong id="voice"></strong><span id="position"></span></header><progress id="progress"></progress>
+<h1 id="text"></h1>
+<div class="players"><label>Аудио A<audio id="a" controls></audio></label><label>Аудио B<audio id="b" controls></audio></label></div>
+<p>Что звучит естественнее по тембру и дикции?</p>
+<div class="votes" id="votes"><button>A лучше</button><button>B лучше</button><button>Оба хороши</button><button>Оба плохи</button></div>
+<input id="note" aria-label="Комментарий" placeholder="Необязательно: где и что слышно">
+<nav><button id="back">Назад</button><small id="count"></small><button id="next">Дальше</button></nav><p id="status" role="status"></p>
+<script>
+const $=id=>document.getElementById(id), players=[$('a'),$('b')], buttons=Array.from($('votes').children);
+const voices={masha:'Маша',alexandra:'Александра',natalia:'Наталья',elena:'Елена'};
+let trials,answers,i=0;
+function draw(){
+ const t=trials[i]; $('voice').textContent=voices[t.voice]; $('position').textContent=`Пара ${i+1} из ${trials.length}`;
+ $('text').textContent=t.text; $('back').disabled=i===0; $('note').value=answers[i].note;
+ players.forEach((p,j)=>{p.pause();p.src=`${i}-${'AB'[j]}.wav`;p.onplay=()=>{players[1-j].pause();players[1-j].currentTime=0}}); update();
+}
+function update(){
+ const n=answers.filter(a=>a.vote!==null).length;
+ $('progress').max=trials.length; $('progress').value=n; $('count').textContent=`Оценено: ${n}`;
+ $('next').disabled=answers[i].vote===null; $('next').textContent=n===trials.length?'Сохранить итог':'Дальше';
+ buttons.forEach((b,j)=>b.classList.toggle('selected',answers[i].vote===j));
+}
+let pending=Promise.resolve();
+function save(){
+ const body=JSON.stringify(answers); $('status').textContent='Сохранение…';
+ pending=pending.then(async()=>{try{const r=await fetch('/votes',{method:'POST',headers:{'Content-Type':'application/json'},body}); if(!r.ok)throw Error();$('status').textContent=answers.every(a=>a.vote!==null)?'Все оценки сохранены. Напиши в чат «готово».':'Ответы сохранены локально.'}catch{$('status').textContent='Не удалось сохранить. Повтори выбор.'}});
+}
+buttons.forEach((b,j)=>b.onclick=()=>{answers[i].vote=j;update();save()});
+$('note').onchange=()=>{answers[i].note=$('note').value;save()};
+$('back').onclick=()=>{if(i>0){i--;draw()}};
+$('next').onclick=()=>{const gap=answers.findIndex(a=>a.vote===null);if(gap<0){save();return}i=i+1<trials.length?i+1:gap;draw()};
+Promise.all(['trials.json','votes'].map(p=>fetch(p,{cache:'no-store'}).then(r=>r.json()))).then(([t,a])=>{trials=t;answers=a??t.map(()=>({vote:null,note:''}));i=Math.max(0,answers.findIndex(x=>x.vote===null));draw()});
+</script></html>

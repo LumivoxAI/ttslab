@@ -1,33 +1,24 @@
 ---
 name: lumivox-ttslab
-description: Install lumivox-ttslab, use bounded incremental-text SpeechPipeline streams with local Silero or F5, normalize Russian text with NormNorm, mark stress with RUAccent, stream Russian Qwen3-TTS, synthesize with Silero or F5, convert voices with RVC, measure completed PCM loudness, or write WAV files in Python. Not for speech recognition or device playback.
+description: Use lumivox-ttslab from Python for local Silero synthesis, Russian Silero → RVC synthesis and W640 adapter training, text preparation, Qwen3-TTS or F5-TTS synthesis, completed-PCM loudness, WAV writing, or the checkout-only listening GUI. Not for speech recognition or device playback.
 ---
 
 # TTSlab
 
-On Linux with Python 3.13 or 3.14, install the checkout in the consuming uv project.
-Use `uv add /path/to/ttslab` for WAV alone; combine only the extras required by
-the selected guides. Supply trusted local model paths. Keep authorized recordings,
-transcripts, derived voice data and synthesized audio local and out of releases.
+On Linux with Python 3.13 or 3.14, install the package in the consuming uv project and choose only the needed extras. Supply trusted local model files; TTSlab does not download weights implicitly. Keep authorized recordings, transcripts, derived voice data and synthesized audio local.
 
-## Choose by input and output
+## Choose the task
 
-- **Text arrives in fragments:** [SpeechPipeline](references/pipeline.md) handles bounded input, speculative generation, cancellation and source offsets. Read the selected backend guide for its files. Silero requires normalization; F5 also requires RUAccent and a reference. Use the preparation guide for setup. Russian Silero supports `windowed=True` with or without a built-in RVC voice; read every block and use `Audio.is_final` for segment boundaries.
-- **Complete text, Russian or mixed Russian/English:** [Silero](references/silero.md) runs on CPU or CUDA. Each chunk is a complete language run, not streaming within a run.
-- **Complete Russian phrase with a voice reference:** [F5](references/f5.md) returns the whole phrase on CUDA. For optional preprocessing of target and transcript use the preparation guide.
-- **Complete Russian text, incremental PCM:** [Qwen3-TTS](references/qwen.md) streams blocks on a BF16-capable NVIDIA GPU. Use this guide for reference setup, cancellation and reproducible generation.
-- **Voice conversion:** [RVC](references/rvc.md) on CUDA for completed PCM or as `voice_converter=` on `SpeechPipeline.silero()` only. `rvc.create()` selects the catalog default; pass an ID to override it. `Precision.AMP_FP16` is the default; choose `Precision.FP32` or change `voice.precision` without reloading. The blind precision comparison covered Masha only, with whole segments and no index. Read the RVC guide for the exact precision contract, GUI dropdown «Точность вычислений» and runnable examples. Native RVC voices use generated ContentVec context by default in Silero pipelines; standalone contexts can be prepared from at least 8 seconds of complete mono PCM and reused in memory.
-
-- **Text only or preprocessing:** [NormNorm and Russian pronunciation](references/preparation.md) cover number expansion, deterministic user/domain/system stress corrections and backend-specific input types. Read this guide before selecting `RussianPronunciation` or preparing text; keep the written original.
-- **Finished PCM:** [write WAV](references/wav.md) without a model or [measure and match loudness](references/loudness.md). Never buffer a live reply for loudness matching.
-- **Checkout only:** [browser comparison](references/gui.md) needs the selected engine’s assets and enabled preparation stages. The Silero panel starts with RVC enabled; disable it for CPU-only synthesis. It exposes the effective pronunciation profile, preview, prepared reading and corrections without putting private text in logs; the Silero panel also compares whole-clip inference with completed, non-realtime `SpeechPipeline.silero()` output, including RVC controls and source PCM export. For a [private blind study](references/parity.md), use the Qwen guide only when rendering fresh pairs.
+- **Incremental text:** [SpeechPipeline](references/pipeline.md) supports bounded input, cancellation and source offsets. `SpeechPipeline.silero()` can optionally use an RVC voice converter; read the RVC guide for the required Russian W640 deployment and constraints. The pipeline is windowed only without RVC.
+- **Complete Russian or mixed Russian/English text:** [Silero](references/silero.md) runs on CPU or CUDA. Each output block is a complete language run.
+- **Complete Russian phrase with a voice reference:** [F5](references/f5.md) returns the whole phrase on CUDA.
+- **Russian text with incremental PCM:** [Qwen3-TTS](references/qwen.md) streams blocks on a BF16-capable NVIDIA GPU.
+- **Silero speech with W640 voice conversion:** install `[silero,normalize,rvc]`, optionally adding `[rvc-index]`, and follow [RVC deployment](references/rvc.md). RVC is only available as a converter in `SpeechPipeline.silero()`; there is no classic RVC, standalone PCM conversion, generic converter, context PCM, windowed RVC or source-audio export. The API is `RVC(root, device="cuda", logger=None)` and `rvc.create(voice_id=None, pitch=0, index_rate=0.0, protect=0.5, precision=Precision.AMP_FP16)`. Deploy the bridge artifact with adjacent `model.sha256`, the selected voice, and Silero weights from a trusted deployment. No teacher models or training artifacts belong in production. The GUI enables RVC by default when installed and has no RVC mode switch.
+- **Russian text preparation:** [NormNorm and pronunciation](references/preparation.md) explain normalization, stress and backend-specific input types. Keep the written original.
+- **Completed PCM:** [write WAV](references/wav.md) without a model or [measure and match loudness](references/loudness.md). Never buffer a live reply for loudness matching.
+- **Checkout-only GUI:** [browser listening](references/gui.md) requires local assets for the chosen engines and preparation stages. It is not part of consumer installation.
+- **Train the Silero → RVC W640 adapter:** follow the maintainer-only [training guide](references/training.md). It covers data handling, training, evaluation and deployment artifact export; none of those training artifacts or teacher models belong in consumer production.
 
 ## Integration boundary
 
-Silero can use the preceding Russian statement in the same stream for pronunciation.
-This text context is independent of RVC and does not apply to low-level calls.
-
-Synthesis returns mono S16LE bytes. Use the reported sample rate. Keep blocking
-inference off the event loop, reuse loaded models and close them after use.
-The application owns playback, interruption of delivered audio and transport.
-Measure first playable PCM separately from playback and full completion.
+Synthesis returns mono S16LE bytes; use the reported sample rate. Keep blocking inference off the event loop, reuse loaded models and close them after use. The application owns playback, interruption of delivered audio and transport. Measure first playable PCM separately from playback and full completion.

@@ -69,12 +69,9 @@ def _config(config: Config) -> dict[str, Any]:
             "en_voice": config.en_voice,
             "normalize_text": config.normalize_text,
             "rvc_voice": config.rvc_voice,
-            "pipeline": config.pipeline,
             "rvc_pitch": config.rvc_pitch,
             "rvc_index_rate": config.rvc_index_rate,
             "rvc_protect": config.rvc_protect,
-            "rvc_rms_mix_rate": config.rvc_rms_mix_rate,
-            "rvc_context": config.rvc_context,
             "rvc_precision": config.rvc_precision.value,
             "pronunciation": _profile(config),
         }
@@ -121,7 +118,6 @@ def _result(result: Result, pins: tuple[str | None, str | None]) -> dict[str, An
         "segments": [list(segment) for segment in result.segments],
         "pinned": result.stem in pins,
         "listen_url": f"/listen/{result.stem}",
-        "source_url": f"/listen/{result.stem}?source=true" if result.source_pcm is not None else None,
         "wav_url": f"/clips/{result.stem}.wav",
         "metadata_url": f"/clips/{result.stem}.toml",
         "lufs": result.lufs,
@@ -160,7 +156,9 @@ def _make_config(root: Path, raw: Any) -> Config:
         rvc_voice = raw.get("rvc_voice")
         if rvc_voice is not None and not isinstance(rvc_voice, str):
             raise ValueError("Голос RVC должен быть идентификатором или null")
-        boolean_fields = ("warmup", "normalize_text", "pipeline", "rvc_context")
+        if rvc_voice is not None and not _bridge_ready(root):
+            raise ValueError("Для RVC нужен проверенный Silero bridge (model.safetensors + model.sha256)")
+        boolean_fields = ("warmup", "normalize_text")
         if any(key in raw and not isinstance(raw[key], bool) for key in boolean_fields):
             raise ValueError("Проверьте переключатели Silero и RVC")
         precision_value = _string_setting(raw, "rvc_precision", Precision.AMP_FP16.value)
@@ -179,12 +177,9 @@ def _make_config(root: Path, raw: Any) -> Config:
             en_voice=_string_setting(raw, "en_voice", "en_0"),
             normalize_text=raw.get("normalize_text", False),
             rvc_voice=rvc_voice,
-            pipeline=raw.get("pipeline", False),
             rvc_pitch=raw.get("rvc_pitch", 0),
             rvc_index_rate=raw.get("rvc_index_rate", 0.0),
             rvc_protect=raw.get("rvc_protect", 0.5),
-            rvc_rms_mix_rate=raw.get("rvc_rms_mix_rate", 1.0),
-            rvc_context=raw.get("rvc_context", True),
             rvc_precision=rvc_precision,
             stress=stress,
             rules=rules,
@@ -248,6 +243,18 @@ def _local_origin(origin: str | None, host_header: str | None, client_host: str 
         return False
 
 
+def _bridge_ready(root: Path) -> bool:
+    model = root / "model/rvc/bridge/model.safetensors"
+    checksum = model.with_suffix(".sha256")
+    try:
+        expected = checksum.read_text(encoding="ascii").strip()
+        if re.fullmatch(r"[0-9a-fA-F]{64}", expected) is None:
+            return False
+        return model.is_file()
+    except (OSError, UnicodeError):
+        return False
+
+
 def _valid_owner(owner: Any) -> bool:
     return isinstance(owner, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,128}", owner) is not None
 
@@ -285,6 +292,7 @@ def create_app(data: Path) -> FastAPI:
     api.state.sessions = {}
     phrases = load_phrases()
     devices = _devices()
+    rvc_available = _bridge_ready(root) and any(item["id"] != "cpu" for item in devices) and default_rvc is not None
 
     def controller() -> Controller:
         item = cast(Controller | None, api.state.controller)
@@ -357,14 +365,15 @@ def create_app(data: Path) -> FastAPI:
             Settings(
                 root / "model/silero/v5_6_ru.pt",
                 root / "model/silero/v3_en.pt",
-                rvc_voice=default_rvc.id if default_rvc else None,
+                device=next((item["id"] for item in devices if item["id"] != "cpu"), "cpu") if rvc_available else "cpu",
+                rvc_voice=default_rvc.id if rvc_available and default_rvc is not None else None,
             )
         )
         return {
             **current,
             "defaults": {
                 **defaults,
-                "rvc_enabled": True,
+                "rvc_enabled": rvc_available,
                 "qwen": {
                     "model_path": QWEN_MODEL,
                     "reference": DEFAULT_REFERENCE,
@@ -386,6 +395,7 @@ def create_app(data: Path) -> FastAPI:
             "options": {
                 "voices": [{"id": voice.id, "name": voice.name} for voice in voices],
                 "rvc_error": default_rvc_error,
+                "rvc_available": rvc_available,
                 "ru_voices": list(RU_VOICES),
                 "en_voices": list(EN_VOICES),
                 "f5_models": list(F5_MODELS),
@@ -498,30 +508,24 @@ def create_app(data: Path) -> FastAPI:
         return {"cleared": True}
 
     @api.get("/clips/{stem}.{ext}")
-    def download(stem: str, ext: str, source: bool = False) -> Response:
+    def download(stem: str, ext: str) -> Response:
         clip = next((item for item in controller().snapshot().history if item.stem == stem), None)
-        if clip is None or ext not in ("wav", "toml") or (source and (ext != "wav" or clip.source_pcm is None)):
+        if clip is None or ext not in ("wav", "toml"):
             raise HTTPException(404)
         return Response(
-            wav(clip, source=True) if source else wav(clip) if ext == "wav" else metadata(clip),
+            wav(clip) if ext == "wav" else metadata(clip),
             media_type="audio/wav" if ext == "wav" else "application/toml",
             headers={"Content-Disposition": f'attachment; filename="{stem}.{ext}"', "Cache-Control": "no-store"},
         )
 
     @api.get("/listen/{stem}")
-    def listen(stem: str, peer: str | None = None, source: bool = False) -> Response:
+    def listen(stem: str, peer: str | None = None) -> Response:
         snap = controller().snapshot()
         clips = {item.stem: item for item in snap.history}
         if stem not in clips or peer == stem or (peer and {peer, stem} != {snap.a, snap.b}):
             raise HTTPException(404)
-        if source and peer:
-            raise HTTPException(400)
         clip = clips[stem]
         headers = {"Cache-Control": "no-store"}
-        if source:
-            if clip.source_pcm is None:
-                raise HTTPException(404)
-            return Response(wav(clip, source=True), media_type="audio/wav", headers=headers)
         pcm = clip.pcm
         if peer:
             adjusted = match((clip, clips[peer]))[stem]

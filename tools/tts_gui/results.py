@@ -49,12 +49,9 @@ class Settings:
     en_voice: str = "en_0"
     normalize_text: bool = False
     rvc_voice: str | None = None
-    pipeline: bool = False
     rvc_pitch: int = 0
     rvc_index_rate: float = 0.0
     rvc_protect: float = 0.5
-    rvc_rms_mix_rate: float = 1.0
-    rvc_context: bool = True
     rvc_precision: Precision = Precision.AMP_FP16
     pronunciation: RussianPronunciation = field(default_factory=RussianPronunciation.silero)
 
@@ -73,18 +70,17 @@ class Settings:
             raise TypeError("text preparation switches must be bools")
         if not isinstance(self.pronunciation, RussianPronunciation):
             raise TypeError("pronunciation must be RussianPronunciation")
-        if not isinstance(self.rvc_context, bool):
-            raise TypeError("rvc_context must be a bool")
         if not isinstance(self.rvc_precision, Precision):
             raise ValueError("Выберите точность вычислений RVC")
         if self.rvc_voice is not None and (not isinstance(self.rvc_voice, str) or not self.rvc_voice.strip()):
             raise ValueError("rvc_voice must be a non-empty voice id or None")
+        if self.rvc_voice is not None and (self.device == "cpu" or self.ru_voice != "xenia"):
+            raise ValueError("RVC требует CUDA и русский голос Xenia")
         if type(self.rvc_pitch) is not int or not -24 <= self.rvc_pitch <= 24:
             raise ValueError("Сдвиг тона должен быть целым числом от −24 до 24")
         for name, value, maximum in (
             ("Влияние индекса", self.rvc_index_rate, 1),
             ("Защита согласных", self.rvc_protect, 0.5),
-            ("Громкость RVC", self.rvc_rms_mix_rate, 1),
         ):
             if type(value) not in (int, float) or not 0 <= value <= maximum:
                 raise ValueError(f"{name}: укажите число от 0 до {maximum}")
@@ -173,7 +169,6 @@ class Result:
     reading: Reading | None = field(default=None, repr=False)
     segment_readings: tuple[Reading | None, ...] = field(default=(), repr=False)
     segments: tuple[tuple[int, int], ...] = ()
-    source_pcm: bytes | None = field(default=None, repr=False)
 
     lufs: float | None = field(init=False)
 
@@ -191,18 +186,14 @@ class Result:
         return self.synthesis_s / self.duration_s
 
 
-def wav(result: Result, pcm: bytes | None = None, *, source: bool = False) -> bytes:
+def wav(result: Result, pcm: bytes | None = None) -> bytes:
     """Return mono S16LE WAV bytes using the public library writer."""
     if pcm is not None and not isinstance(pcm, bytes):
         raise TypeError("pcm must be bytes or None")
-    if source:
-        if result.source_pcm is None or pcm is not None:
-            raise ValueError("Expected an original Silero recording")
-        pcm = result.source_pcm
     # write_wav requires a path; use a named temporary file so all validation
     # and WAV framing remain owned by the public writer.
     with tempfile.NamedTemporaryFile() as named:
-        write_wav(named.name, result.pcm if pcm is None else pcm, sample_rate=24000 if source else result.sample_rate)
+        write_wav(named.name, result.pcm if pcm is None else pcm, sample_rate=result.sample_rate)
         named.seek(0)
         return named.read()
 
@@ -274,7 +265,6 @@ def metadata(result: Result) -> bytes:
             }
     else:
         document["english_loaded"] = result.english_loaded
-        document["settings"]["pipeline"] = config.pipeline
         if result.segments:
             document["segments"] = [
                 {
@@ -290,8 +280,6 @@ def metadata(result: Result) -> bytes:
                 rvc_pitch=config.rvc_pitch,
                 rvc_index_rate=config.rvc_index_rate,
                 rvc_protect=config.rvc_protect,
-                rvc_rms_mix_rate=config.rvc_rms_mix_rate,
-                rvc_context=config.rvc_context,
                 rvc_precision=config.rvc_precision.value,
             )
         document["settings"]["ru_path"] = str(config.ru_path)

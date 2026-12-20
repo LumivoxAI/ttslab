@@ -13,10 +13,10 @@
     socket,
     sessionReady = false,
     pageClosing = false,
-    wholePreparation = null,
     lastHistorySignature = "",
     lastLoadedSignature = "",
     editRevision = 0,
+    plainSileroSelection = null,
     operationError = "",
     pending = false;
   const prep = {
@@ -128,13 +128,10 @@
         ru_voice: chosen("ru-voice"),
         en_voice: chosen("en-voice"),
         warmup: bool("warm"),
-        pipeline: bool("pipeline"),
-        rvc_voice: !preview && bool("rvc-enabled") ? chosen("rvc-voice") : null,
+        rvc_voice: bool("rvc-enabled") ? chosen("rvc-voice") : null,
         rvc_pitch: num("rvc-pitch"),
         rvc_index_rate: num("rvc-index"),
         rvc_protect: num("rvc-protect"),
-        rvc_rms_mix_rate: num("rvc-rms"),
-        rvc_context: bool("rvc-context"),
         rvc_precision: chosen("rvc-precision"),
         max_chars: num("limit"),
         ...common,
@@ -248,14 +245,11 @@
       "limit": d.max_chars,
       "warm": d.warmup,
       "normalize": d.normalize_text,
-      "pipeline": d.pipeline,
-      "rvc-enabled": d.rvc_enabled ?? true,
-      "rvc-context": d.rvc_context,
+      "rvc-enabled": d.rvc_enabled ?? false,
       "rvc-precision": d.rvc_precision,
       "rvc-pitch": d.rvc_pitch,
       "rvc-index": d.rvc_index_rate,
       "rvc-protect": d.rvc_protect,
-      "rvc-rms": d.rvc_rms_mix_rate,
       "f5-seed": f.seed ?? 42,
       "f5-speed": f.speed ?? 1,
       "f5-steps": f.steps ?? 16,
@@ -292,7 +286,9 @@
       : num("limit");
     const n = $("text").value.trim().length;
     $("counter").textContent = `${n} / ${max || "—"} знаков без крайних пробелов · ${
-      chosen("backend") === "F5" ? "до 30 с вместе с референсом" : "до 60 с аудио"
+      chosen("backend") === "F5" ? "до 30 с вместе с референсом"
+        :       chosen("backend") === "Silero" && bool("rvc-enabled")
+        ? "только русский текст · CUDA · Xenia" : "до 60 с аудио"
     }`;
     $("counter").classList.toggle("error", !n || max && n > max);
   }
@@ -305,14 +301,31 @@
     $("pronunciation").disabled = b === "Qwen";
     $("domain-rules").disabled = b === "Qwen";
     $("user-rules").disabled = b === "Qwen";
-    const pipe = b === "Silero" && bool("pipeline");
-    $("normalize").disabled = pipe;
+    const rvc = b === "Silero" && bool("rvc-enabled");
+    $("normalize").disabled = false;
+    $("rvc-enabled").disabled = !options.rvc_available;
+    $("rvc-voice").disabled = !rvc;
+    $("rvc-precision").disabled = !rvc;
+    $("rvc-pitch").disabled = !rvc;
+    $("rvc-index").disabled = !rvc;
+    $("rvc-protect").disabled = !rvc;
+    $("ru-voice").disabled = rvc;
+    $("en-voice").disabled = rvc;
+    $("en-path").disabled = rvc;
+    $("device").disabled = rvc;
+    if (rvc) {
+      assign("ru-voice", "xenia");
+      const gpu = (options.devices || []).find((item) => item.id !== "cpu");
+      if (gpu) $("device").value = gpu.id;
+    } else if (plainSileroSelection && b === "Silero") {
+      assign("ru-voice", plainSileroSelection.ruVoice);
+      assign("device", plainSileroSelection.device);
+    }
+    $("rvc-help").textContent = rvc
+      ? "Русский текст на Xenia с CUDA и W640 → RVC; английский путь и голос не участвуют."
+      : "RVC включится только при наличии CUDA, модели RVC и bridge-артефакта.";
     $("seed").disabled = $("random-seed").disabled = bool("auto-seed");
-    if (pipe) {
-      $("normalize").checked = true;
-      $("warm").checked = true;
-      $("warm").disabled = true;
-    } else $("warm").disabled = false;
+    $("warm").disabled = false;
   }
   function savePrep() {
     const b = previousBackend;
@@ -411,16 +424,13 @@
     const id = field.id;
     if (["backend", "auto-seed", "text", "phrase"].includes(id)) continue;
     field.addEventListener("input", () => {
-      if (id === "pipeline") {
-        if (bool("pipeline")) {
-          wholePreparation = {
-            normalize: bool("normalize"),
-            warm: bool("warm"),
-          };
-        } else if (wholePreparation) {
-          assign("normalize", wholePreparation.normalize);
-          assign("warm", wholePreparation.warm);
-          wholePreparation = null;
+      if (id === "rvc-enabled") {
+        if (bool("rvc-enabled")) {
+          plainSileroSelection = { ruVoice: chosen("ru-voice"), device: chosen("device") };
+        } else if (plainSileroSelection) {
+          assign("ru-voice", plainSileroSelection.ruVoice);
+          assign("device", plainSileroSelection.device);
+          plainSileroSelection = null;
         }
         updateBackend();
       }
@@ -506,9 +516,6 @@
   $("cancel").onclick = cancel;
   $("reset-silero").onclick = () => {
     restore(defaults.silero || defaults);
-    $("rvc-enabled").checked = true;
-    $("rvc-voice").value = defaults.rvc_voice ?? "";
-    changed();
   };
   $("reset-qwen").onclick = () => {
     const q = defaults.qwen_generation || {};
@@ -533,12 +540,6 @@
         typeof value === "string"
           ? value
           : (value || []).map((x) => `${x.regex ? "re:" : ""}${x.pattern} => ${x.replacement}`).join("\n");
-    if (c.pipeline) {
-      wholePreparation = {
-        normalize: defaults.normalize_text ?? false,
-        warm: defaults.warmup ?? true,
-      };
-    }
     assign(
       "backend",
       c.backend === "silero" ? "Silero" : c.backend === "f5" ? "F5" : "Qwen",
@@ -557,14 +558,11 @@
         device: c.device,
         limit: c.max_chars,
         warm: c.warmup,
-        pipeline: c.pipeline,
         "rvc-enabled": !!c.rvc_voice,
         "rvc-voice": c.rvc_voice,
         "rvc-pitch": c.rvc_pitch,
         "rvc-index": c.rvc_index_rate,
         "rvc-protect": c.rvc_protect,
-        "rvc-rms": c.rvc_rms_mix_rate,
-        "rvc-context": c.rvc_context,
         "rvc-precision": c.rvc_precision,
         "f5-model": c.model,
         "f5-reference": c.reference,
@@ -611,13 +609,9 @@
       }`
       : backend === "f5"
       ? `${config.model || ""} · ${config.reference || ""}`
-      : `${config.ru_voice || ""} / ${config.en_voice || ""}${config.pipeline ? " · SpeechPipeline" : ""}${
-        config.rvc_voice
-          ? ` · RVC ${config.rvc_voice} · ${config.rvc_precision === "fp32" ? "FP32" : "FP16"} · тон ${config.rvc_pitch} · индекс ${config.rvc_index_rate} · защита ${config.rvc_protect} · RMS mix ${config.rvc_rms_mix_rate} · ContentVec-контекст ${
-            config.rvc_context ? "вкл." : "выкл."
-          }`
-          : ""
-      }`;
+      : config.rvc_voice
+      ? `Xenia → RVC ${config.rvc_voice} · ${config.rvc_precision === "fp32" ? "FP32" : "FP16"} · тон ${config.rvc_pitch} · индекс ${config.rvc_index_rate} · защита ${config.rvc_protect}`
+      : `${config.ru_voice || ""} / ${config.en_voice || ""}`;
     const stress = config.pronunciation?.stress || "auto";
     const predictor = stress === "none"
       ? "отключены"
@@ -724,13 +718,6 @@
       "Слушать",
       () => window.listen(clip.stem, bool("equal") ? peer : null),
     );
-    if (clip.source_url) {
-      button("Источник", () => window.listen(clip.stem, null, null, true));
-      download(
-        "Исходный WAV",
-        `/clips/${encodeURIComponent(clip.stem)}.wav?source=true`,
-      );
-    }
     button(state.a === clip.stem ? "A ✓" : "A", () => pin("A", clip.stem));
     button(state.b === clip.stem ? "B ✓" : "B", () => pin("B", clip.stem));
     download("WAV", `/clips/${encodeURIComponent(clip.stem)}.wav`);
@@ -808,7 +795,7 @@
         const button = document.createElement("button");
         button.textContent = `Выгрузить ${config.backend || ""} · ${config.device || ""} · ${
           config.max_chars || ""
-        }${config.pipeline ? " · SpeechPipeline" : ""}`;
+        }`;
         button.disabled = !sessionReady || state.busy;
         button.onclick = () => operation("unload", config);
         return button;

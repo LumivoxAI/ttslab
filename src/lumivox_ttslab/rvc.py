@@ -1,4 +1,4 @@
-"""Local RVC v2 voice catalog and blocking mono S16LE conversion."""
+"""Local RVC v2 voice catalog and Silero synthesis."""
 
 from __future__ import annotations
 
@@ -35,23 +35,10 @@ def _check_precision(precision: Precision) -> None:
         raise TypeError("precision must be a Precision member")
 
 
-@dataclass(frozen=True, slots=True, repr=False, eq=False)
-class RVCContext:
-    """Prepared source speech, reusable across target voices on the same CUDA device."""
-
-    _samples: torch.Tensor
-
-
 @dataclass(frozen=True, slots=True)
 class VoiceInfo:
     id: str
     name: str
-
-
-@dataclass(frozen=True, slots=True)
-class ConvertedAudio:
-    pcm: bytes
-    sample_rate: int
 
 
 def list_voices(root: str | Path) -> tuple[VoiceInfo, ...]:
@@ -90,7 +77,7 @@ def default_voice(root: str | Path) -> VoiceInfo:
 
 
 class RVC:
-    """One serialized CUDA engine with shared ContentVec and RMVPE weights."""
+    """Shared CUDA bridge for Silero xenia and RVC v2 generators."""
 
     def __init__(self, root: str | Path, *, device: str = "cuda", logger: Logger | None = None) -> None:
         ready = False
@@ -98,9 +85,9 @@ class RVC:
             if not re.fullmatch(r"cuda(?::[0-9]+)?", device):
                 raise ValueError("RVC requires cuda or cuda:N")
             self._root = Path(root).resolve()
-            for path in ("contentvec/config.json", "contentvec/pytorch_model.bin", "rmvpe/rmvpe.pt"):
-                if not (self._root / path).is_file():
-                    raise FileNotFoundError(self._root / path)
+            path = self._root / "bridge/model.safetensors"
+            if not path.is_file():
+                raise FileNotFoundError(path)
             from ._rvc import Engine
 
             self._lock = Lock()
@@ -122,7 +109,6 @@ class RVC:
         pitch: int = 0,
         index_rate: float = 0.0,
         protect: float = 0.5,
-        rms_mix_rate: float = 1.0,
         precision: Precision = Precision.AMP_FP16,
     ) -> RVCVoice:
         """Load the named or default generator. Positive index_rate requires FAISS and model.index."""
@@ -136,7 +122,6 @@ class RVC:
         for name, value, limit in (
             ("index_rate", index_rate, 1),
             ("protect", protect, 0.5),
-            ("rms_mix_rate", rms_mix_rate, 1),
         ):
             if isinstance(value, bool) or not 0 <= value <= limit:
                 raise ValueError(f"{name} must be in [0, {limit}]")
@@ -150,7 +135,7 @@ class RVC:
                 raise FileNotFoundError(path / "model.index")
             from ._rvc import Model
 
-            model = Model(path, self._engine.device, pitch, index_rate, protect, rms_mix_rate, precision)
+            model = Model(path, self._engine.device, pitch, index_rate, protect, precision)
             self._engine.warmup(model)
             voice = RVCVoice(self, voice_id, model)
             self._voices.add(voice)
@@ -198,49 +183,28 @@ class RVCVoice:
                 raise RuntimeError("RVCVoice is closed")
             self._model.precision = value
 
-    def prepare_context(self, pcm: bytes, *, sample_rate: int) -> RVCContext:
-        """Prepare the first eight seconds of a mono S16LE recording for ContentVec only."""
-        if type(sample_rate) is not int or sample_rate <= 0:
-            raise ValueError("Expected a positive integer sample rate")
-        if len(pcm) % 2 or len(pcm) < 16 * sample_rate:
-            raise ValueError("Expected at least 8 seconds of complete mono S16LE context frames")
+    def _check_bridge(self, device: str) -> None:
+        import torch
+
         with self._owner._lock:
-            if self._model is None or self._owner._engine is None:
+            engine = self._owner._engine
+            if self._model is None or engine is None:
                 raise RuntimeError("RVCVoice is closed")
-            return RVCContext(self._owner._engine.prepare_context(pcm, sample_rate))
+            selected = torch.device(device if device != "cuda" else f"cuda:{torch.cuda.current_device()}")
+            if selected != engine.device:
+                raise ValueError("Silero and bridge must use the same CUDA device")
 
-    def convert(
-        self,
-        pcm: bytes,
-        *,
-        sample_rate: int,
-        output_sample_rate: int | None = None,
-        context: RVCContext | None = None,
-        cancelled: Callable[[], bool] | None = None,
-    ) -> ConvertedAudio:
-        """Convert one complete phrase, returning the native rate unless overridden."""
-        rate = self.sample_rate if output_sample_rate is None else output_sample_rate
-        if type(sample_rate) is not int or type(rate) is not int or min(sample_rate, rate) <= 0:
-            raise ValueError("Expected positive integer sample rates")
-        if len(pcm) % 2 or len(pcm) * 10 < sample_rate:
-            raise ValueError("Expected at least 50 ms of complete mono S16LE frames")
-
-        def checkpoint() -> None:
-            if cancelled is not None and cancelled():
+    def _synthesize(self, states: torch.Tensor, cancelled: Callable[[], bool]) -> bytes:
+        def check() -> None:
+            if cancelled():
                 raise CancelledError
 
-        checkpoint()
         with self._owner._lock:
-            if self._model is None or self._owner._engine is None:
-                raise RuntimeError("RVCVoice is closed")
-            checkpoint()
             engine = self._owner._engine
-            samples = context._samples if context is not None else None
-            if samples is not None and samples.device != engine.device:
-                raise ValueError("Context and RVC voice must use the same CUDA device")
-            result = engine.convert(self._model, pcm, sample_rate, rate, checkpoint, samples)
-            checkpoint()
-            return ConvertedAudio(result, rate)
+            if self._model is None or engine is None:
+                raise RuntimeError("RVCVoice is closed")
+            check()
+            return engine.synthesize(self._model, states, check)
 
     def close(self) -> None:
         with self._owner._lock:

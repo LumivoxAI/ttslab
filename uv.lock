@@ -837,6 +837,7 @@ qwen = [
 ]
 rvc = [
     { name = "numpy" },
+    { name = "safetensors" },
     { name = "scipy" },
     { name = "soxr" },
     { name = "torch" },
@@ -880,6 +881,7 @@ requires-dist = [
     { name = "onnxruntime", marker = "extra == 'accent'", specifier = "==1.25.1" },
     { name = "qwen-tts-hf", marker = "extra == 'qwen'", specifier = "==0.1.1.post1" },
     { name = "ruaccent", marker = "extra == 'accent'", specifier = "==2.0.0" },
+    { name = "safetensors", marker = "extra == 'rvc'", specifier = "==0.8.0" },
     { name = "scipy", marker = "extra == 'rvc'", specifier = ">=1.15,<2" },
     { name = "soundfile", marker = "extra == 'f5'", specifier = ">=0.13,<1" },
     { name = "soundfile", marker = "extra == 'qwen'", specifier = ">=0.13,<1" },

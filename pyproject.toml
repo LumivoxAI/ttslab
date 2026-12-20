@@ -49,11 +49,9 @@ qwen = [
     "soundfile>=0.13,<1",
 ]
 rvc = [
+    "safetensors==0.8.0",
     "torch==2.10.0",
-    "torchaudio==2.10.0",
-    "transformers==5.15.1",
     "numpy>=2,<3",
-    "scipy>=1.15,<2",
     "soxr>=1,<2",
 ]
 rvc-index = ["faiss-cpu==1.16.1"]
@@ -103,17 +101,17 @@ strict = true
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
-module = ["torch", "torch.*", "torchaudio.*", "vocos", "faster_qwen3_tts", "soundfile", "transformers", "faiss", "scipy.*", "soxr"]
+module = ["torch", "torch.*", "torchaudio.*", "vocos", "faster_qwen3_tts", "soundfile", "transformers", "faiss", "soxr"]
 follow_imports = "skip"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["loudness", "normnorm", "ruaccent"]
+module = ["loudness", "normnorm", "ruaccent", "safetensors.*"]
 ignore_missing_imports = true
 
 # The adapted PyTorch graph uses dynamic Module attributes and optional tensors.
 [[tool.mypy.overrides]]
-module = ["lumivox_ttslab._rvc_generator.*", "lumivox_ttslab._rvc_pitch.*"]
+module = ["lumivox_ttslab._rvc_generator.*"]
 disallow_subclassing_any = false
 disallow_untyped_defs = false
 disallow_untyped_calls = false

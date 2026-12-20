@@ -256,6 +256,15 @@ def test_preview_reports_missing_accent_weights(tmp_path: Path) -> None:
         ctl.prepare("Исходный", normalize=False, pronunciation=RussianPronunciation(stress="ruaccent"))
 
 
+@pytest.mark.parametrize(
+    ("device", "ru_voice"),
+    [("cpu", "xenia"), ("cuda:0", "eugene")],
+)
+def test_rvc_settings_require_cuda_xenia(device: str, ru_voice: str) -> None:
+    with pytest.raises(ValueError, match="RVC требует CUDA"):
+        Settings(Path("ru.pt"), device=device, ru_voice=ru_voice, rvc_voice="masha")
+
+
 def test_model_reused_for_preload_and_generation(
     fake_silero: type[FakeSilero], ctl: controller.Controller, settings: Settings
 ) -> None:

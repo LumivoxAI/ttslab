@@ -1,0 +1,35 @@
+export HF_HUB_OFFLINE := '1'
+export OMP_NUM_THREADS := '4'
+export OPENBLAS_NUM_THREADS := '1'
+export PYTHONPATH := justfile_directory() / '../../src'
+export PYTHONDONTWRITEBYTECODE := '1'
+export UV_PROJECT_ENVIRONMENT := justfile_directory() / '.venv'
+
+setup:
+    uv sync --locked
+    .venv/bin/python assets.py setup
+
+prepare:
+    .venv/bin/python prepare.py
+
+train:
+    .venv/bin/python train.py
+
+evaluate:
+    .venv/bin/python review.py
+
+listen port='18774':
+    .venv/bin/python listen.py {{quote(port)}}
+
+export:
+    .venv/bin/python export.py
+
+smoke:
+    .venv/bin/python -m unittest test_align
+    .venv/bin/python prepare.py --smoke
+    .venv/bin/python train.py --smoke
+    .venv/bin/python review.py --smoke
+
+clean:
+    python3 -B assets.py clean
+    rm -rf .venv .ruff_cache __pycache__ _rvc_pitch/__pycache__

@@ -1,0 +1,21 @@
+[project]
+name = "lumivox-silero-rvc-recipe"
+version = "0.1.0"
+requires-python = ">=3.13,<3.15"
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+    "lumivox-core @ https://github.com/LumivoxAI/core/archive/a5ffc89072012d48ef59348a355369dbe621f863.zip",
+    "safetensors==0.8.0",
+    "soxr>=1,<2",
+    "loudness==0.2.0",
+    "torch==2.10.0",
+    "numpy==2.3.3",
+    "transformers==5.15.1",
+    "scipy>=1.15,<2",
+]
+
+[tool.uv.workspace]
+members = []
+
+[tool.ruff]
+line-length = 120

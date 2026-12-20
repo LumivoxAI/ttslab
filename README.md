@@ -36,8 +36,7 @@ in a browser at `http://127.0.0.1:8080`. Stop with Ctrl+C. The Russian web UI, l
 are development-only; the library does not play audio. The interface previews the
 selected pronunciation profile, prepared readings and applied corrections locally.
 For a local blind listening session, see the [Qwen Parity A/B test](doc/en/development.md#blind-parity-test).
-The Silero panel starts with RVC enabled; turn it off for CPU-only synthesis.
-Silero switches among five Russian and 118 English speakers without reloading weights.
+The Silero panel enables RVC by default when its local deployment is installed; turn it off for CPU-only synthesis. Silero switches among five Russian and 118 English speakers without reloading weights.
 The same choices are available per request via `tts.synthesize(text, ru_voice="aidar", en_voice="en_7")`.
 
 [Development](doc/en/development.md) · [Разработка](doc/ru/development.md) · [Agent skill](doc/llm/lumivox-ttslab/SKILL.md) · [Project guide](AGENTS.md)
@@ -69,9 +68,8 @@ for executable setup, backpressure, cancellation and language limitations; these
 APIs do not replace the existing low-level F5 and Silero calls.
 Silero may use the preceding Russian statement in the same stream to guide
 pronunciation. This text context is independent of RVC voice conversion.
-For Russian Silero with or without a built-in RVC voice, set `windowed=True` to receive PCM blocks within a
-segment. Consume each block; `Audio.is_final` marks the last one per segment.
+Russian Silero without RVC can use `windowed=True` to yield PCM blocks within a segment. RVC requires `windowed=False`; see the deployment guide for its constraints.
 
-Use `[rvc]` for [CUDA voice conversion](doc/en/index.md#rvc-voice-conversion) of complete recordings or pass a loaded voice as `voice_converter=` to `SpeechPipeline.silero()`. `Precision.AMP_FP16` is the default; `Precision.FP32` is selectable per voice and can be changed without reloading. The GUI offers «Точность вычислений». The blind precision comparison covered Masha only, with whole segments and no index. For details and runnable examples, see the [RVC guide](doc/llm/lumivox-ttslab/references/rvc.md). RVC stays opt-in in Python. `rvc.create()` uses `default_voice` in `model/rvc/config.toml` or the first installed ID if that file is absent. Native RVC voices automatically reuse generated ContentVec context in Silero pipelines by default; `rvc_context=False` disables it. Standalone `prepare_context()` is also available for complete mono S16LE inputs of at least 8 seconds, and a prepared context can be reused across native target voices. `[rvc-index]` adds optional FAISS retrieval. The adapted inference code includes [Applio MIT terms](LICENSE-Applio).
+Use `[silero,normalize,rvc]` for W640 voice conversion on CUDA; `[rvc-index]` optionally adds FAISS retrieval. Python uses `RVC(root, device="cuda", logger=None)` and `rvc.create(voice_id=None, pitch=0, index_rate=0.0, protect=0.5, precision=Precision.AMP_FP16)`. Conversion is available only through `SpeechPipeline.silero()` with Russian xenia, no English weights and `windowed=False`; English/mixed segments and prepared segments of at least 41 seconds are unsupported. There is no classic RVC, standalone PCM conversion, generic converter support, context PCM or source-audio export. Deploy W640 model and adjacent 64-hex `model.sha256`, the selected voice, and Silero weights from a trusted deployment. No teacher models or training artifacts are needed in production. GUI enables RVC by default when installed and has no mode switch. See the [RVC deployment guide](doc/llm/lumivox-ttslab/references/rvc.md).
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

@@ -4,11 +4,11 @@ import gc
 import re
 import hashlib
 from types import TracebackType
-from typing import TYPE_CHECKING, Self, Final, Protocol, cast
+from typing import TYPE_CHECKING, Any, Self, Final, Protocol, cast
 from pathlib import Path
 from threading import Lock
 from contextlib import suppress, nullcontext
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 
 from lumivox_core.logger import Logger
 
@@ -28,26 +28,6 @@ _WORD = re.compile(r"[a-zA-Z]+|(?:\+(?=[аеёиоуыэюяАЕЁИОУЫЭЮЯ
 _DIGITS = "ноль один два три четыре пять шесть семь восемь девять".split()
 _UNSUPPORTED = "Не могу озвучить этот фрагмент."
 _WARMUP = ("Я готов открыть замок.", "Готово.", "Открыть замок?")
-
-
-def _context_pcm(render: Callable[[str], bytes]) -> bytes:
-    # Keep clause boundaries independent of the incremental text segmenter.
-    parts = []
-    size = 0
-    for phrase in (
-        "Сегодня днём в Москве около пяти градусов тепла,",
-        "облачно, временами небольшой дождь.",
-        "К вечеру похолодает до двух градусов,",
-        "а ночью температура опустится до минус трёх.",
-        "На дорогах возможна гололедица.",
-        "Если собираешься возвращаться поздно, лучше возьми тёплую куртку.",
-    ):
-        part = render(phrase)
-        parts.append(part)
-        size += len(part)
-        if size >= 8 * SileroTTS.sample_rate * 2:
-            break
-    return b"".join(parts)
 
 
 class _RussianPart(Protocol):
@@ -179,34 +159,38 @@ class SileroTTS:
             # PackageImporter modules form cycles. Do not flush other users' CUDA cache.
             gc.collect()
 
-    def _context_pcm(self, ru_voice: str) -> bytes:
-        with self._lock:
-            return _context_pcm(lambda text: self._render(ru_voice, text, 60 * self.sample_rate))
-
     def _continuation(self, speaker: str, left: str, text: str) -> bytes:
         with self._lock:
             return self._render(
                 speaker, text, 60 * self.sample_rate, prepared=not self._pronunciation.native, left=left
             )
 
+    def _plan(self, speaker: str, left: str, text: str, *, states_only: bool) -> Any:
+        # Private pipeline worker only. Restore the package before any queue wait.
+        with self._lock:
+            if self._russian is None:
+                raise RuntimeError("SileroTTS is closed")
+            if self._suffix is None:
+                self._suffix = SuffixModel(self._russian.packages[0])  # type: ignore[attr-defined]
+            options: dict[str, Any] = dict(
+                speaker=speaker, sample_rate=self.sample_rate, **self._options(not self._pronunciation.native)
+            )
+            try:
+                return self._suffix.render(left, text, windowed=True, states_only=states_only, **options)
+            except Unaligned:
+                return self._suffix.render("", text, windowed=True, states_only=states_only, **options)
+
+    def _states(self, left: str, text: str) -> "torch.Tensor":
+        import torch
+
+        with torch.inference_mode(), torch.jit.optimized_execution(False), torch.autocast("cuda", enabled=False):
+            return self._plan("xenia", left, text, states_only=True)
+
     def _windows(self, speaker: str, left: str, text: str) -> Iterator[tuple[bytes, bool]]:
         import torch
 
-        # Private pipeline worker only. Restore the package before any queue wait.
         with torch.inference_mode(), torch.jit.optimized_execution(False) if self._cuda else nullcontext():
-            with self._lock:
-                if self._suffix is None:
-                    self._suffix = SuffixModel(self._russian.packages[0])  # type: ignore[union-attr]
-                options = self._options(not self._pronunciation.native)
-                try:
-                    blocks = self._suffix.render(
-                        left, text, windowed=True, speaker=speaker, sample_rate=self.sample_rate, **options
-                    )
-                except Unaligned:
-                    blocks = self._suffix.render(
-                        "", text, windowed=True, speaker=speaker, sample_rate=self.sample_rate, **options
-                    )
-            yield from blocks
+            yield from self._plan(speaker, left, text, states_only=False)
 
     @staticmethod
     def _options(prepared: bool) -> dict[str, bool]:

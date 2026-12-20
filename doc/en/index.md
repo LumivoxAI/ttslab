@@ -2,11 +2,7 @@
 
 [Development](development.md) · [English](../en/index.md) · [Русский](../ru/index.md)
 
-On Linux with Python 3.13 or 3.14, run this in the consuming uv project. Replace the path with the TTSlab checkout to install CPU/CUDA inference dependencies:
-
-```sh
-uv add '/path/to/ttslab[silero]'
-```
+Install TTSlab into the consuming uv project from your trusted package or deployment source; inference extras are selected in the project environment. Runtime model files are supplied separately from a trusted deployment, never from this documentation or an automatic download. Consumer RVC setup needs no repository checkout.
 
 For interactive A/B listening from the checkout, use the [local comparison tool](development.md#listening-tool).
 
@@ -136,14 +132,9 @@ consistently by the adapter.
 
 ## RVC voice conversion
 
-`Precision` is a strict `enum.Enum`: `Precision.AMP_FP16.value == "amp_fp16"` (default) and `Precision.FP32.value == "fp32"`. Pass it to `rvc.create("masha", precision=Precision.FP32)` or change the mutable `voice.precision` property at runtime without reloading the voice. Only generator inference uses CUDA FP16 autocast; generator weights, ContentVec and RMVPE remain FP32. No static conversion or automatic fallback occurs. The GUI dropdown is «Точность вычислений». The blind precision comparison covered Masha only, with whole segments and no index. See the [RVC API and runnable example](../llm/lumivox-ttslab/references/rvc.md).
+Install the trusted TTSlab package with `[silero,normalize,rvc]` in the consuming uv project for Russian Silero with W640 voice conversion on CUDA. `[rvc-index]` is optional and adds FAISS retrieval. `RVC(root, device="cuda", logger=None)` always loads `root/bridge/model.safetensors` and its adjacent `root/bridge/model.sha256`; the digest file contains 64 hexadecimal SHA-256 characters. The known approved artifact example has SHA-256 `a6dad13e1f0afb84ade58cb8a247a6c7a109e397872c7aa9ec2422d4957fa9c8`; compatible local W640 artifacts may use another matching digest. Deploy the model and digest with the selected voice and `model/silero/v5_6_ru.pt` from a trusted deployment. Consumer setup needs no checkout, training code or teacher models.
 
-
-Install `uv add '/path/to/ttslab[rvc]'` for CUDA, adding `rvc-index` only for FAISS retrieval. [Artifact setup and runnable examples](../llm/lumivox-ttslab/references/rvc.md) cover `contentvec/`, `rmvpe/rmvpe.pt` and `voices/<id>/model.pth` under `model/rvc/` (v2 F0 HiFi-GAN, 40 or 48 kHz). Optional files: `voice.toml` with `name` and `model.index`. Use only trusted artifacts.
-
-Conversion is opt-in. `default_voice(root)` from `lumivox_ttslab.rvc` resolves the same `VoiceInfo` as `rvc.create()` selects: set `default_voice = "masha"` in `model/rvc/config.toml`, or omit the file to take the first installed ID in lexical order. Invalid configuration or an empty catalog raises an error. An explicit ID bypasses the default.
-
-Use `rvc.voices()` on an open `RVC(root)`, then `voice = rvc.create("masha")` to load and warm a voice. `voice.convert(pcm, sample_rate=24000)` takes a complete mono S16LE clip of at least 50 ms and returns `.pcm` and `.sample_rate` at the native rate unless `output_sample_rate` is set. `voice.prepare_context(pcm, sample_rate=24000)` requires at least 8 seconds of complete mono S16LE PCM, filters it and uses its first 8 seconds on the same GPU. Pass the resulting in-memory context as `context=` to `convert()`; it can be reused with native target voices and is not saved or included in output. Only `SpeechPipeline.silero()` accepts `voice_converter=voice` for conversion before delivery (whole segments by default) at 24 kHz. Native RVC voices automatically use generated context there by default (`rvc_context=True`); set `False` to disable. The Russian voice configured on the pipeline generates context for all segments, including English; only Russian xenia has listening evidence. Generic converters are unchanged. Close the pipeline before the voice and engine. Conversion failure never falls back to the source voice.
+Create a voice with `rvc.create(voice_id=None, pitch=0, index_rate=0.0, protect=0.5, precision=Precision.AMP_FP16)`. The generator is loaded and warmed when created; `voice.precision` is mutable. Conversion is available only through `SpeechPipeline.silero()` on CUDA, with Russian `xenia`, no `english_path` and `windowed=False`. English/mixed segments and prepared segments of at least 41 seconds are unsupported. There is no classic RVC mode, standalone `convert()`, generic converter, context PCM or source-audio export. The GUI enables RVC by default when installed and has no mode switch. See the [RVC deployment guide](../llm/lumivox-ttslab/references/rvc.md).
 
 ## Stream speech from incremental text
 
@@ -166,9 +157,8 @@ in order; count the text once when `audio.is_final` is true. This ends a segment
 not the stream. `max_pending_audio` counts blocks; speculative credit covers the
 entire first segment. Text boundaries do not change. Earlier PCM can cost more
 compute and is not bit-identical. English and mixed segments stay whole.
-Use `voice_converter=voice` with a built-in `RVCVoice` for windowed conversion.
-Short segments may yield a single block. Generic converters require whole segments;
-combining them with `windowed=True` raises `ValueError`. By default every `Audio`
+Windowed generation is available only without RVC; RVC requires `windowed=False`.
+Short segments may yield a single block. By default every `Audio`
 ends its segment (`is_final=True`).
 
 In both modes, if no suitable punctuation occurs in 192 characters, Silero
@@ -179,7 +169,7 @@ For adjacent plain Russian statements ending in periods, `SpeechPipeline.silero(
 can use the previous prepared segment for pronunciation without waiting for more
 text. Only new speech is returned. Questions, mixed-language segments, unsafe
 alignment and over-budget pairs use independent synthesis. This does not change
-source offsets or readings and is independent of `rvc_context`.
+source offsets or readings. This text context is independent of voice conversion.
 
 ```python
 from pathlib import Path
@@ -210,7 +200,7 @@ generation=F5Generation(), max_pending_chars=4096, max_pending_audio=2)` and
 `SpeechPipeline.silero(ru_path, *, english_path=None, device="cpu",
 ru_voice="xenia", en_voice="en_0", pronunciation=None, accent_path=None,
 accent=None, max_pending_chars=4096, max_pending_audio=2,
-voice_converter=None, rvc_context=True, windowed=False)` accept `str` or `Path`. `rvc_context` applies only to native RVC voices: it generates and reuses ContentVec context for the Silero segments, using the configured Russian voice for context even on English segments. Set `False` to disable; generic converters are unchanged. Use `[f5,normalize,accent]` or
+voice_converter=None, windowed=False)` accept `str` or `Path`. Use `[f5,normalize,accent]` or
 `[silero,normalize]` respectively. `pipe.sample_rate` is read-only.
 `pipe.stream(speculative=False)` creates a single active stream. `push_text(str)`
 accepts arbitrary fragments (including whitespace); right context is preserved

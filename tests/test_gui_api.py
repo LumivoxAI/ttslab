@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import threading
 from typing import Any
 from pathlib import Path
@@ -27,7 +28,38 @@ def test_root_serves_dashboard_but_not_python_sources(tmp_path: Path, monkeypatc
         assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
         assert client.get("/app.py").status_code == 404
         state = client.get("/api/state").json()
-        assert state["defaults"]["rvc_enabled"] and state["options"]["rvc_error"]
+        assert not state["defaults"]["rvc_enabled"] and state["options"]["rvc_error"]
+        assert not state["options"]["rvc_available"]
+
+
+def test_rvc_is_default_only_with_local_artifact_and_cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bridge = tmp_path / "model/rvc/bridge/model.safetensors"
+    bridge.parent.mkdir(parents=True)
+    bridge.write_bytes(b"bridge")
+    bridge.with_suffix(".sha256").write_text(hashlib.sha256(b"bridge").hexdigest(), encoding="ascii")
+    voice = tmp_path / "model/rvc/voices/xenia/model.pth"
+    voice.parent.mkdir(parents=True)
+    voice.write_bytes(b"voice")
+    (tmp_path / "model/rvc/config.toml").write_text('default_voice = "xenia"\n', encoding="utf-8")
+    monkeypatch.setattr(gui_app, "_devices", lambda: [{"id": "cpu", "name": "CPU"}, {"id": "cuda:0", "name": "GPU"}])
+    with client_for(tmp_path) as client:
+        state = client.get("/api/state").json()
+    defaults = state["defaults"]
+    assert state["options"]["rvc_available"]
+    assert defaults["rvc_enabled"] and defaults["rvc_voice"] == "xenia"
+    assert defaults["device"] == "cuda:0" and defaults["ru_voice"] == "xenia"
+
+
+def test_history_has_no_source_export_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gui_app, "_devices", lambda: [{"id": "cpu", "name": "CPU"}])
+    api = gui_app.create_app(tmp_path)
+    with TestClient(api) as client:
+        ctl: Controller = api.state.controller
+        config = Settings(tmp_path / "ru.pt", device="cuda:0", rvc_voice="xenia")
+        ctl._retain(Result("Привет", config, bytes(4800), 24000, 0.1, 0.1, None, False))
+        record = client.get("/api/state").json()["history"][0]
+        assert record["settings"]["rvc_voice"] == "xenia"
+        assert "source_url" not in record
 
 
 def test_history_serializes_readings_without_model_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

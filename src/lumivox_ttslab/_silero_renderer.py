@@ -6,6 +6,7 @@ from threading import Event
 from collections.abc import Iterator
 from concurrent.futures import CancelledError
 
+from .rvc import RVCVoice
 from .accent import RussianAccent
 from .silero import _WARMUP, EN_VOICES, RU_VOICES, SileroTTS, _phrases
 from ._speech import Attempt, InputTooLong, UnsupportedText
@@ -35,9 +36,11 @@ class SileroRenderer:
         pronunciation: RussianPronunciation | None = None,
         accent_path: str | Path | None = None,
         accent: RussianAccent | None = None,
+        bridge: RVCVoice | None = None,
     ) -> None:
         if ru_voice not in RU_VOICES or en_voice not in EN_VOICES:
             raise ValueError("unknown Silero voice for the selected language")
+        self._bridge = bridge
         self._ru_voice = ru_voice
         self._en_voice = en_voice
         self._normalizer = RussianNormalizer()
@@ -48,16 +51,18 @@ class SileroRenderer:
             pronunciation=pronunciation,
             accent_path=accent_path,
             accent=accent,
+            warmup=bridge is None,
         )
+
+    def warm_bridge(self) -> None:
+        for text in _WARMUP:
+            self._model._states("", text)
 
     def warm_windows(self) -> None:
         # The split JIT graph profiles independently of the stock waveform graph.
         for text in _WARMUP:
             for _ in self._model._windows(self._ru_voice, "", text):
                 pass
-
-    def context_pcm(self) -> bytes:
-        return self._model._context_pcm(self._ru_voice)
 
     def prepare(self, text: str, *, final: bool = True) -> Reading:
         _check_script(text)
@@ -95,6 +100,9 @@ class SileroRenderer:
 
     def render(self, prepared: Reading, cancel: Event) -> bytes:
         left = self._left(prepared.text, cancel)
+        if self._bridge is not None:
+            states = self._model._states(left, prepared.text)
+            return self._bridge._synthesize(states, cancel.is_set)
         if left:
             return self._model._continuation(self._ru_voice, left, prepared.text)
         runs = self._model.synthesize(prepared, ru_voice=self._ru_voice, en_voice=self._en_voice)
