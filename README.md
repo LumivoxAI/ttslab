@@ -32,10 +32,11 @@ uv run python -c 'from lumivox_ttslab import write_wav; write_wav("silence.wav",
 ```
 
 Run `just gui` to [compare Silero, CUDA Qwen and CUDA F5](doc/en/development.md#listening-tool)
-in a browser at `http://127.0.0.1:8080`. Stop with Ctrl+C. The Russian UI, NiceGUI and TOML writer
+in a browser at `http://127.0.0.1:8080`. Stop with Ctrl+C. The Russian web UI, local server and TOML writer
 are development-only; the library does not play audio. The interface previews the
 selected pronunciation profile, prepared readings and applied corrections locally.
 For a local blind listening session, see the [Qwen Parity A/B test](doc/en/development.md#blind-parity-test).
+The Silero panel starts with RVC enabled; turn it off for CPU-only synthesis.
 Silero switches among five Russian and 118 English speakers without reloading weights.
 The same choices are available per request via `tts.synthesize(text, ru_voice="aidar", en_voice="en_7")`.
 
@@ -71,6 +72,6 @@ pronunciation. This text context is independent of RVC voice conversion.
 For Russian Silero with or without a built-in RVC voice, set `windowed=True` to receive PCM blocks within a
 segment. Consume each block; `Audio.is_final` marks the last one per segment.
 
-Use `[rvc]` for [CUDA voice conversion](doc/en/index.md#rvc-voice-conversion) of complete recordings or pass a loaded voice as `voice_converter=` to `SpeechPipeline.silero()`. Native RVC voices automatically reuse generated ContentVec context in Silero pipelines by default; `rvc_context=False` disables it. Standalone `prepare_context()` is also available for complete mono S16LE inputs of at least 8 seconds, and a prepared context can be reused across native target voices. `[rvc-index]` adds optional FAISS retrieval. The adapted inference code includes [Applio MIT terms](LICENSE-Applio).
+Use `[rvc]` for [CUDA voice conversion](doc/en/index.md#rvc-voice-conversion) of complete recordings or pass a loaded voice as `voice_converter=` to `SpeechPipeline.silero()`. RVC stays opt-in in Python. `rvc.create()` uses `default_voice` in `model/rvc/config.toml` or the first installed ID if that file is absent. Native RVC voices automatically reuse generated ContentVec context in Silero pipelines by default; `rvc_context=False` disables it. Standalone `prepare_context()` is also available for complete mono S16LE inputs of at least 8 seconds, and a prepared context can be reused across native target voices. `[rvc-index]` adds optional FAISS retrieval. The adapted inference code includes [Applio MIT terms](LICENSE-Applio).
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

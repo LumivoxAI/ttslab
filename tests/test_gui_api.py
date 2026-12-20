@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+import threading
+from typing import Any
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tools.tts_gui import app as gui_app
+from tools.tts_gui.results import Result, Settings
+from tools.tts_gui.controller import Attempt, Controller
+
+
+def client_for(tmp_path: Path) -> TestClient:
+    return TestClient(
+        gui_app.create_app(tmp_path),
+        base_url="http://127.0.0.1",
+        client=("127.0.0.1", 49152),
+    )
+
+
+def test_root_serves_dashboard_but_not_python_sources(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gui_app, "_devices", lambda: [{"id": "cpu", "name": "CPU"}])
+    with client_for(tmp_path) as client:
+        page = client.get("/")
+        assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+        assert client.get("/app.py").status_code == 404
+        state = client.get("/api/state").json()
+        assert state["defaults"]["rvc_enabled"] and state["options"]["rvc_error"]
+
+
+def test_history_serializes_readings_without_model_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gui_app, "_devices", lambda: [{"id": "cpu", "name": "CPU"}])
+    api = gui_app.create_app(tmp_path)
+    with TestClient(api) as client:
+        ctl: Controller = api.state.controller
+        config = Settings(tmp_path / "ru.pt")
+        text = "Привет!"
+        _, reading = ctl.prepare(text, normalize=False, pronunciation=config.pronunciation)
+        ctl._retain(Result(text, config, bytes(4800), 24000, 0.1, 0.1, None, False, reading=reading))
+        record = client.get("/api/state").json()["history"][0]
+        assert record["reading"] == {"text": text, "corrections": []}
+
+
+def test_mutations_reject_cross_origin_requests(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gui_app, "_devices", lambda: [{"id": "cpu", "name": "CPU"}])
+    with client_for(tmp_path) as client:
+        response = client.post(
+            "/api/history/remove", json={"stem": "record"}, headers={"origin": "http://attacker.invalid"}
+        )
+
+    assert response.status_code == 403
+
+
+def test_operations_require_session_and_finish_before_reply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gui_app, "_devices", lambda: [{"id": "cpu", "name": "CPU"}])
+    with client_for(tmp_path) as client:
+        body = {"owner": "test-owner-1", "action": "all", "settings": {"backend": "silero"}}
+        response = client.post("/api/operations", json=body, headers={"origin": "http://127.0.0.1"})
+        assert response.status_code == 409
+
+        with client.websocket_connect(
+            "ws://127.0.0.1/api/session/test-owner-1", headers={"origin": "http://127.0.0.1"}
+        ) as socket:
+            assert socket.receive_json() == {"type": "ready", "owner": "test-owner-1"}
+            socket.send_json({"type": "ping"})
+            assert socket.receive_json() == {"type": "pong"}
+            response = client.post("/api/operations", json=body, headers={"origin": "http://127.0.0.1"})
+            assert response.status_code == 200
+            assert response.json() == {"accepted": True, "stem": None}
+
+
+def test_session_disconnect_cancels_active_operation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gui_app, "_devices", lambda: [{"id": "cpu", "name": "CPU"}])
+    entered = threading.Event()
+    release = threading.Event()
+    cancelled = threading.Event()
+    responses: list[Any] = []
+    original_cancel = Controller.cancel
+
+    def execute(self: Controller, attempt: Attempt) -> None:
+        entered.set()
+        release.wait(timeout=5)
+
+    def cancel(self: Controller, attempt: Attempt) -> None:
+        original_cancel(self, attempt)
+        cancelled.set()
+
+    monkeypatch.setattr(Controller, "execute", execute)
+    monkeypatch.setattr(Controller, "cancel", cancel)
+    with client_for(tmp_path) as client:
+        with client.websocket_connect(
+            "ws://127.0.0.1/api/session/test-owner-2", headers={"origin": "http://127.0.0.1"}
+        ) as socket:
+            socket.receive_json()
+            request = threading.Thread(
+                target=lambda: responses.append(
+                    client.post(
+                        "/api/operations",
+                        json={"owner": "test-owner-2", "action": "all", "settings": {"backend": "silero"}},
+                        headers={"origin": "http://127.0.0.1"},
+                    )
+                ),
+                daemon=True,
+            )
+            request.start()
+            assert entered.wait(timeout=5)
+            socket.close()
+            assert cancelled.wait(timeout=5)
+            release.set()
+            request.join(timeout=5)
+
+    assert not request.is_alive()
+    assert responses[0].json() == {"accepted": True, "stem": None}

@@ -85,18 +85,22 @@ uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qw
 
 In the Silero panel, «SpeechPipeline · обработка сегментами» compares completed whole-clip inference with the actual `SpeechPipeline.silero()` processing path. Pipeline mode forces normalization and warmup on, retains the chosen pronunciation profile, feeds the original text once, and collects full converted segments before playback; it is not realtime. TOML records original-text segment offsets. Configure RVC pitch, index rate, protection and RMS mix in the panel. RVC requires CUDA and the [RVC catalog](index.md#rvc-voice-conversion) at startup. The GUI config key `rvc_context` defaults to `true` and applies only with an RVC voice in both whole-clip and pipeline modes; set `false` to disable generated context. Export converted audio or the 24 kHz source PCM; whole-clip mode remains at native voice rate. Check the four local finalists with `uv run --extra silero --extra normalize --extra rvc --extra rvc-index pytest -m model tests/test_rvc.py`.
 
-Run `just gui` (or `uv run --extra silero --extra qwen --extra f5 --extra rvc --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
+Run `just gui` (or `uv run --extra silero --extra qwen --extra f5 --extra rvc --extra rvc-index --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
 and open `http://127.0.0.1:8080`. Omit the ONNX `--with` outside the Lumivox workspace.
 Use `just gui --help` for `--port` and `--data`.
 Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.
-NiceGUI startup requires POSIX semaphores (writable `/dev/shm` on Linux).
-The dev group supplies NiceGUI, tomli-w and loudness. Use the same trusted weights
+The header cycles auto, light and dark themes; the browser remembers the choice.
+The local HTML/CSS/JavaScript UI uses FastAPI, Uvicorn and WebSockets (dev group).
+Silero starts with RVC enabled, using `default_voice` from `model/rvc/config.toml`
+or the first installed ID if that file is absent. Restart after catalog changes.
+Disable RVC explicitly for CPU-only synthesis; no silent fallback.
+The dev group also supplies tomli-w and loudness. Use the same trusted weights
 as the model tests; English is optional. Paths in the Russian UI are server-local,
 relative to the data root. Edit `tools/tts_gui/phrases.toml` (`[[phrases]]`, unique
 `name` and nonblank `text`) and restart to refresh examples.
 
 Pick Russian and English voices directly on the Silero panel; switching speakers
-reuses loaded weights. «Технические настройки» contains the CPU (default) and
+reuses loaded weights. The Silero panel contains the CPU (default) and
 available CUDA GPU dropdown and file paths. The Silero panel accepts
 limits of 1–10000 trimmed characters (600 by default); audio is limited to 60 s.
 «Нормализовать текст» is available for all engines. «Ударения» selects `auto`,
@@ -117,7 +121,7 @@ same profile. Qwen converts manual `+` marks but receives no external accentor
 output. Install `[normalize]` for NormNorm and `[accent]` with local RUAccent
 assets for `ruaccent` or F5 `auto`.
 
-All three engines load on demand. Silero on CPU needs neither CUDA nor Qwen/F5 artifacts.
+All three engines load on demand. Silero on CPU without RVC needs neither CUDA nor Qwen/F5 artifacts.
 Use the [Qwen prerequisites](index.md#stream-russian-speech-with-qwen3-tts) and the
 model test layout. Select Qwen, set the snapshot directory if needed, and pick a
 `reference/<id>/data.wav` and `data.lab` pair (default `yuliya_gorokhova_v2_short`).
@@ -132,10 +136,10 @@ texts. Talker settings do not make predictor output deterministic. Avoid unrelat
 concurrent sampling on the same GPU. Both stream to the worker;
 playback waits for completion. New Qwen settings replace the previous Qwen instance.
 
-Select «Модель F5» and choose «SFT-256K» (default) or «RL-V2». «Референс F5» selects the local
-reference. For both models «Seed F5» defaults to 42 (0–2147483647), «Скорость F5» to 1.0
-(0.3–2), «Шаги F5» to 16 (4–64), and «Лимит знаков F5» to 600 (1–600).
-«Устройство F5» selects CUDA (the first available GPU by default); without
+Select «Модель» and choose «SFT-256K» (default) or «RL-V2». «Референс» selects the local
+reference. For both models «Seed» defaults to 42 (0–2147483647), «Скорость» to 1.0
+(0.3–2), «Шаги» to 16 (4–64), and «Лимит знаков» to 600 (1–600).
+«Устройство» selects CUDA (the first available GPU by default); without
 CUDA the selector is unavailable and the
 controller reports CUDA unavailable. Its checkpoint and shared vocabulary are under `model/f5/sft_256k/` or
 `model/f5/rl_v2/`, with Vocos under `model/vocos/vocos-mel-24khz/`; see the
@@ -173,7 +177,7 @@ Clearing removes pins too. This is a single-developer tool, not a network servic
 Use the [Qwen CUDA test](#qwen-cuda-test) setup and pinned local reference.
 Run `uv run --extra qwen --with onnxruntime-gpu==1.25.1 python .agent/research/parity_render.py`
 (omit `--with onnxruntime-gpu==1.25.1` outside the workspace; optional `--data ROOT`).
-Each run creates a private directory under `ROOT/study` and prints its path.
+Each run creates a private directory under `ROOT/research/ttslab` and prints its path.
 Serve it with `python .agent/research/parity_ab.py DIRECTORY` and open
 `http://127.0.0.1:18761/`. Stop with Ctrl+C. No GPU is needed for replay.
 

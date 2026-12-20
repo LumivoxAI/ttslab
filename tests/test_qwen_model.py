@@ -30,8 +30,8 @@ def test_streaming_russian_icl() -> None:
     ):
         with path.open("rb") as file:
             assert hashlib.file_digest(file, "sha256").hexdigest() == digest
-    study = DATA / "study"
-    study.mkdir(exist_ok=True)
+    study = DATA / "research/ttslab"
+    study.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=study) as tmp, torch.random.fork_rng():
         audio, text = Path(tmp) / "data.wav", Path(tmp) / "data.lab"
         audio.write_bytes((REF / audio.name).read_bytes())

@@ -12,4 +12,4 @@ only: the exact snapshot under `ROOT/model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stre
 and original `ROOT/reference/yuliya_gorokhova_v2_short/{data.wav,data.lab}`.
 Run `uv run --extra qwen python .agent/research/parity_render.py --data ROOT`
 (in the Lumivox workspace add `--with onnxruntime-gpu==1.25.1` before `python`).
-Wait for all pairs and serve the printed directory under `ROOT/study`.
+Wait for all pairs and serve the printed directory under `ROOT/research/ttslab`.

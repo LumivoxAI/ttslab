@@ -59,6 +59,23 @@ def list_voices(root: str | Path) -> tuple[VoiceInfo, ...]:
     return tuple(result)
 
 
+def default_voice(root: str | Path) -> VoiceInfo:
+    """Resolve the catalog default without loading inference dependencies."""
+    voices = list_voices(root)
+    if not voices:
+        raise ValueError(f"No installed RVC voices in {root}")
+    path = Path(root) / "config.toml"
+    try:
+        with path.open("rb") as file:
+            voice_id = tomllib.load(file).get("default_voice")
+    except FileNotFoundError:
+        return voices[0]
+    for voice in voices:
+        if voice.id == voice_id:
+            return voice
+    raise ValueError(f"Expected default_voice to name an installed voice in {path}")
+
+
 class RVC:
     """One serialized CUDA engine with shared ContentVec and RMVPE weights."""
 
@@ -86,9 +103,17 @@ class RVC:
         return list_voices(self._root)
 
     def create(
-        self, voice_id: str, *, pitch: int = 0, index_rate: float = 0.0, protect: float = 0.5, rms_mix_rate: float = 1.0
+        self,
+        voice_id: str | None = None,
+        *,
+        pitch: int = 0,
+        index_rate: float = 0.0,
+        protect: float = 0.5,
+        rms_mix_rate: float = 1.0,
     ) -> RVCVoice:
-        """Load a named generator. Only positive index_rate requires FAISS and model.index."""
+        """Load the named or default generator. Positive index_rate requires FAISS and model.index."""
+        if voice_id is None:
+            voice_id = default_voice(self._root).id
         if not voice_id or Path(voice_id).name != voice_id or voice_id == "..":
             raise ValueError("Expected a voice directory ID")
         if type(pitch) is not int or not -24 <= pitch <= 24:

@@ -6,7 +6,7 @@ from concurrent.futures import CancelledError
 import pytest
 
 from lumivox_ttslab import SpeechPipeline
-from lumivox_ttslab.rvc import RVC, VoiceInfo, list_voices
+from lumivox_ttslab.rvc import RVC, VoiceInfo, list_voices, default_voice
 
 DATA = Path(os.environ.get("TTSLAB_DATA", Path(__file__).resolve().parents[2] / "data"))
 
@@ -19,6 +19,21 @@ def test_catalog_uses_directory_id_without_opening_weights(tmp_path: Path) -> No
             (folder / "model.pth").touch()
     (tmp_path / "voices/second/voice.toml").write_text('name = "Второй"', encoding="utf-8")
     assert list_voices(tmp_path) == (VoiceInfo("first", "first"), VoiceInfo("second", "Второй"))
+    assert default_voice(tmp_path) == VoiceInfo("first", "first")
+    (tmp_path / "config.toml").write_text('default_voice = "second"')
+    assert default_voice(tmp_path) == VoiceInfo("second", "Второй")
+
+
+@pytest.mark.parametrize("config", ["", "broken =", 'default_voice = "missing"', "default_voice = 42"])
+def test_invalid_default_never_selects_another_voice(tmp_path: Path, config: str) -> None:
+    folder = tmp_path / "voices/only"
+    folder.mkdir(parents=True)
+    with pytest.raises(ValueError, match="No installed"):
+        default_voice(tmp_path)
+    (folder / "model.pth").touch()
+    (tmp_path / "config.toml").write_text(config)
+    with pytest.raises(ValueError):
+        default_voice(tmp_path)
 
 
 @pytest.mark.model

@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>TTSlab · Сравнение речи</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/player.js" defer></script>
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div
+        class="brand">
+        <span class="brand-mark">L</span>
+        <div>
+          <strong>TTSlab</strong>
+          <small>Сравнение речи</small>
+        </div>
+      </div>
+      <div
+        class="head-tools">
+        <span id="connection" role="status" class="connection">
+          <i>
+          </i>
+          <span>Подключение…</span>
+        </span>
+        <button id="theme" class="quiet" aria-label="Тема: авто">Тема: авто</button>
+      </div>
+    </header>
+    <main class="shell">
+      <section class="layout">
+        <div class="primary">
+          <section
+            class="card">
+            <label for="phrase">Вставить пример</label>
+            <select id="phrase">
+            </select>
+            <label for="text">Текст</label>
+            <textarea id="text" rows="4">
+</textarea>
+            <div id="counter" class="muted"></div>
+            <div class="toolbar">
+              <button id="generate-play" class="primary-button">Создать и слушать</button>
+              <button id="generate">Создать</button>
+              <button id="cancel" class="quiet" hidden>Отменить</button>
+            </div>
+            <p id="error" role="alert" class="error"></p>
+          </section>
+          <section
+            class="card">
+            <h2>Движок и подготовка</h2>
+            <label for="backend">Движок</label>
+            <select id="backend">
+              <option>Silero</option>
+              <option>Qwen</option>
+              <option>F5</option>
+            </select>
+            <div class="form-grid">
+              <label class="check">
+<input id="normalize" type="checkbox"> Нормализовать текст</label>
+              <label>Ударения<select id="stress">
+<option value="auto">Автоматически</option>
+<option value="none">Без автоматических ударений</option>
+<option value="ruaccent">RUAccent Small</option>
+</select>
+              </label>
+              <label class="check">
+<input id="pronunciation" type="checkbox" checked> Правила произношения</label>
+            </div>
+            <details>
+              <summary>Словари произношения</summary>
+              <p
+                class="muted">Одна запись на строку: слово/фраза =&gt; замена; для regex добавьте re: перед шаблоном.</p>
+              <label>Доменные правила<textarea id="domain-rules" rows="3">
+</textarea>
+              </label>
+              <label>Пользовательские правила<textarea id="user-rules" rows="3">
+</textarea>
+              </label>
+            </details>
+            <div class="preview">
+              <h3>Предпросмотр подготовки</h3>
+              <button id="preview">Обновить предпросмотр</button>
+              <div id="preview-fields"></div>
+              <p id="preview-error" class="error" role="alert"></p>
+            </div>
+          </section>
+          <section class="card"
+            id="silero">
+            <h2>Silero</h2>
+            <div class="form-grid">
+              <label>Русский голос<select id="ru-voice">
+</select>
+              </label>
+              <label>Английский голос<select id="en-voice">
+</select>
+              </label>
+              <label>Русский путь<input id="ru-path">
+              </label>
+              <label>Английский путь<input id="en-path">
+              </label>
+              <label>Устройство<select id="device">
+</select>
+              </label>
+              <label>Лимит знаков<input id="limit" type="number">
+              </label>
+              <label class="check">
+<input id="warm" type="checkbox"> Прогрев</label>
+            </div>
+            <button id="reset-silero" class="quiet">Сбросить</button>
+            <p
+              class="muted">Моно S16LE, 24 кГц · без внешней обработки текста. Без нормализации числа могут пропасть. Без автоматических ударений их расставляет Silero.</p>
+            <label class="check">
+<input id="pipeline" type="checkbox"> SpeechPipeline · обработка сегментами</label>
+            <p class="muted">Сравнивает обработку целого текста с сегментной SpeechPipeline.</p>
+            <h3>RVC · обработка после синтеза, CUDA</h3>
+            <label class="check">
+<input id="rvc-enabled" type="checkbox"> Включить RVC</label>
+            <label>Голос RVC<select id="rvc-voice">
+</select>
+            </label>
+            <div class="form-grid">
+              <label class="check">
+<input id="rvc-context" type="checkbox" checked> Контекст ContentVec</label>
+              <label>Тон, полутоны<input id="rvc-pitch" type="number" min="-24" max="24">
+              </label>
+              <label>Индекс<input id="rvc-index" type="number" min="0" max="1" step=".05">
+              </label>
+              <label>Защита<input id="rvc-protect" type="number" min="0" max=".5" step=".05">
+              </label>
+              <label>RMS mix<input id="rvc-rms" type="number" min="0" max="1" step=".05">
+              </label>
+            </div>
+            <p id="rvc-error" class="error"></p>
+            <p
+              class="muted">Индекс &gt; 0 требует model.index. Защита действует только с индексом: 0 — максимум, 0,5 — выключена. RMS mix: 0 — динамика Silero, 1 — динамика RVC.</p>
+          </section>
+          <section class="card" id="f5">
+            <h2>F5</h2>
+            <div
+              class="form-grid">
+              <label>Модель<select id="f5-model">
+</select>
+              </label>
+              <label>Референс<select id="f5-reference">
+</select>
+              </label>
+              <label>Устройство<select id="f5-device">
+</select>
+              </label>
+              <label>Seed<input id="f5-seed" type="number">
+              </label>
+              <label>Скорость<input id="f5-speed" type="number" min=".3" max="2" step=".1">
+              </label>
+              <label>Шаги<input id="f5-steps" type="number" min="4" max="64">
+              </label>
+              <label>Лимит знаков<input id="f5-limit" type="number">
+              </label>
+            </div>
+            <p
+              class="muted">Референс: reference/&lt;имя&gt;/data.wav (моно, до 12 с) и data.lab (UTF-8). F5 · 24 кГц · CUDA.</p>
+          </section>
+          <section class="card"
+            id="qwen">
+            <h2>Qwen</h2>
+            <div class="form-grid">
+              <label>Референс<select id="q-reference">
+</select>
+              </label>
+              <label>Seed<input id="seed" type="number">
+              </label>
+              <button id="random-seed" class="quiet">Случайное число</button>
+              <label class="check">
+<input id="auto-seed" type="checkbox"> Авто</label>
+              <label>Температура<input id="temperature" type="number" step="any">
+              </label>
+              <label>Top-k (0 — выкл.)<input id="top-k" type="number">
+              </label>
+              <label>Top-p<input id="top-p" type="number" min="0" max="1" step="any">
+              </label>
+              <label>Штраф повторов<input id="repetition" type="number" step="any">
+              </label>
+              <label class="check">
+<input id="do-sample" type="checkbox"> Сэмплирование</label>
+              <label>Кадров в блоке<select id="frames">
+<option>2</option>
+<option selected>4</option>
+<option>8</option>
+</select>
+              </label>
+              <label class="check">
+<input id="full" type="checkbox"> Весь текст сразу</label>
+              <label>Каталог весов<input id="q-model">
+              </label>
+              <label>Лимит знаков<input id="q-limit" type="number">
+              </label>
+              <label class="check">
+<input id="q-warm" type="checkbox"> Прогрев Qwen</label>
+            </div>
+            <button id="reset-qwen" class="quiet">Сбросить параметры</button>
+            <p
+              class="muted">CUDA · русский · 24 кГц. Подача текста по шагам или целиком; оба режима возвращают блоки PCM. Референс data.wav (моно, до 30 с) и data.lab (UTF-8, до 600 знаков).</p>
+          </section>
+        </div>
+        <aside class="secondary">
+          <section class="card">
+            <h2>Состояние</h2>
+            <p id="status" role="status">Ожидание</p>
+            <p id="memory" class="muted"></p>
+            <div
+              class="toolbar">
+              <button id="load-model">Загрузить</button>
+              <button id="unload-all" class="quiet">Выгрузить все</button>
+            </div>
+            <div id="models" class="toolbar"></div>
+          </section>
+          <section
+            class="card">
+            <h2>Воспроизведение</h2>
+            <audio controls></audio>
+            <p class="playback-info muted">Оригиналы · без изменения громкости</p>
+            <div class="toolbar">
+              <button class="listen-A" id="listen-a">Слушать A</button>
+              <button class="listen-B" id="listen-b">Слушать B</button>
+              <button id="listen-both">A → B</button>
+              <label class="check">
+<input id="equal" type="checkbox"> Выровнять A/B при запуске</label>
+            </div>
+            <button id="stop-play" class="quiet">Стоп</button>
+          </section>
+          <section class="card">
+            <div
+              class="row-between">
+              <h2 id="history-title">История · 0 / 12</h2>
+              <button id="clear-history" class="quiet">Очистить всё</button>
+            </div>
+            <p
+              class="muted">Закрепите A и B в записях. Клавиши A и B работают вне полей ввода. При заполнении удаляется старейшая незакреплённая запись.</p>
+            <div id="history"></div>
+          </section>
+        </aside>
+      </section>
+    </main>
+  </body>
+</html>
