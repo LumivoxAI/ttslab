@@ -17,7 +17,7 @@ from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.rvc import Precision
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import SileroTTS
-from tools.tts_gui.results import Config, Result, Settings, F5Settings, QwenSettings, metadata
+from tools.tts_gui.results import Config, Result, Settings, F5Settings, QwenSettings, QwenVoiceDesignSettings, metadata
 
 
 class FakeF5:
@@ -48,6 +48,24 @@ class FakeF5:
             raise RuntimeError("cancelled")
         self.calls.append((text, reference_text, generation))
         return b"\x10\x00" * 32
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeVoiceDesign:
+    sample_rate = 24_000
+    instances: list[FakeVoiceDesign] = []
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        del args, kwargs
+        self.calls: list[tuple[str, str, QwenGeneration]] = []
+        self.closed = False
+        self.instances.append(self)
+
+    def synthesize(self, text: str, *, instruct: str, generation: QwenGeneration) -> Iterator[bytes]:
+        self.calls.append((text, instruct, generation))
+        yield b"\x01\x00" * 240
 
     def close(self) -> None:
         self.closed = True
@@ -153,6 +171,45 @@ def test_preview_and_synthesis_share_preparation_without_loading_tts(
     assert preparation["prepared"] == normalized
     _, raw = run(ctl, "generate", settings, text)
     assert raw and fake_silero.instances[-1].calls[-1].text == text
+
+
+def test_voice_design_missing_weights_reports_actionable_error(tmp_path: Path, ctl: controller.Controller) -> None:
+    config = QwenVoiceDesignSettings(tmp_path / "missing", "A quiet woman speaking clearly.", device="cuda:0")
+    attempt = ctl.claim("test", "generate", config, "Привет")
+    assert ctl.execute(attempt) is None
+    assert ctl.snapshot().error == "Укажите существующий каталог весов Qwen."
+    ctl.shutdown()
+
+
+def test_voice_design_keeps_raw_russian_text_instruction_and_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ctl: controller.Controller
+) -> None:
+    FakeVoiceDesign.instances = []
+    monkeypatch.setattr(controller, "QwenVoiceDesignTTS", FakeVoiceDesign)
+    model = tmp_path / "voice-design"
+    model.mkdir()
+    config = QwenVoiceDesignSettings(
+        model, "A warm elderly woman speaking slowly.", device="cuda:0", normalize_text=True
+    )
+    generation = QwenGeneration(seed=913, temperature=0.8)
+    attempt = ctl.claim("test", "generate", config, "  Привет, 2027!  ", generation)
+    result = ctl.execute(attempt)
+    assert result is not None and result.text == "  Привет, 2027!  "
+    assert result.reading is None and result.normalized_text is None
+    assert FakeVoiceDesign.instances[0].calls == [
+        ("  Привет, 2027!  ", "A warm elderly woman speaking slowly.", generation)
+    ]
+    document = tomllib.loads(metadata(result).decode())
+    assert document["settings"]["instruct"] == "A warm elderly woman speaking slowly."
+    assert "reference" not in document["model"]
+    assert document["generation"]["seed"] == 913
+    changed = replace(config, instruct="A bright young man speaking quickly.")
+    replay = ctl.claim("test", "generate", changed, "Снова текст", QwenGeneration(seed=914))
+    second = ctl.execute(replay)
+    assert second is not None and isinstance(second.settings, QwenVoiceDesignSettings)
+    assert second.settings.instruct == changed.instruct
+    assert len(FakeVoiceDesign.instances) == 1
+    assert FakeVoiceDesign.instances[0].calls[1] == ("Снова текст", changed.instruct, QwenGeneration(seed=914))
 
 
 @pytest.mark.model

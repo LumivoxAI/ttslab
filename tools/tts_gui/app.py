@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import socket
 import asyncio
 import ipaddress
 from typing import Any, cast
@@ -26,13 +27,26 @@ from lumivox_ttslab.pronunciation import Stress
 from .forms import (
     QWEN_MODEL,
     DEFAULT_REFERENCE,
+    QWEN_VOICE_DESIGN_MODEL,
     settings,
     f5_settings,
     load_phrases,
     qwen_settings,
     pronunciation_rules,
+    qwen_voice_design_settings,
 )
-from .results import F5_MODELS, Config, Result, Settings, F5Settings, QwenSettings, wav, match, metadata
+from .results import (
+    F5_MODELS,
+    Config,
+    Result,
+    Settings,
+    F5Settings,
+    QwenSettings,
+    QwenVoiceDesignSettings,
+    wav,
+    match,
+    metadata,
+)
 from .controller import Controller
 
 
@@ -42,7 +56,7 @@ def _reading(reading: Reading | None) -> dict[str, Any] | None:
     return {"text": reading.text, "corrections": reading.corrections}
 
 
-def _profile(config: Config) -> dict[str, Any]:
+def _profile(config: Settings | F5Settings | QwenSettings) -> dict[str, Any]:
     pronunciation = config.pronunciation
     return {
         "stress": pronunciation.stress,
@@ -84,6 +98,15 @@ def _config(config: Config) -> dict[str, Any]:
             "max_chars": config.max_chars,
             "normalize_text": config.normalize_text,
             "pronunciation": _profile(config),
+        }
+    if isinstance(config, QwenVoiceDesignSettings):
+        return {
+            "backend": "qwen-voice-design",
+            "model_path": str(config.model_path),
+            "instruct": config.instruct,
+            "device": config.device,
+            "max_chars": config.max_chars,
+            "normalize_text": config.normalize_text,
         }
     assert isinstance(config, QwenSettings)
     return {
@@ -138,6 +161,16 @@ def _make_config(root: Path, raw: Any) -> Config:
     backend = raw.get("backend", "silero")
     if not isinstance(backend, str):
         raise ValueError("Неизвестный движок синтеза")
+    if backend == "qwen-voice-design":
+        max_chars = raw.get("max_chars", 600)
+        if isinstance(max_chars, bool) or not isinstance(max_chars, int):
+            raise ValueError("Параметр VoiceDesign max_chars должен быть целым числом")
+        return qwen_voice_design_settings(
+            root,
+            _string_setting(raw, "instruct", ""),
+            _string_setting(raw, "device", "cuda"),
+            max_chars,
+        )
     pronunciation = raw.get("pronunciation", {})
     if not isinstance(pronunciation, dict):
         raise ValueError("Проверьте параметры произношения")
@@ -382,6 +415,10 @@ def create_app(data: Path) -> FastAPI:
                     "max_chars": 600,
                 },
                 "qwen_generation": asdict(QwenGeneration()),
+                "voice_design": {
+                    "model_path": QWEN_VOICE_DESIGN_MODEL,
+                    "max_chars": 600,
+                },
                 "f5": {
                     "model": "SFT-256K",
                     "reference": DEFAULT_REFERENCE,
@@ -414,6 +451,8 @@ def create_app(data: Path) -> FastAPI:
             raise HTTPException(422, "Текст должен быть строкой")
         try:
             config = _make_config(root, raw.get("settings"))
+            if isinstance(config, QwenVoiceDesignSettings):
+                return {"text": text, "normalized": None, "prepared": text, "corrections": []}
             prepared, reading = await asyncio.to_thread(
                 controller().prepare,
                 text,
@@ -552,7 +591,7 @@ def _generation(raw: Any, config: Config) -> F5Generation | QwenGeneration | Non
         raise ValueError("Проверьте параметры генерации")
     if isinstance(config, F5Settings):
         return F5Generation(**raw)
-    if isinstance(config, QwenSettings):
+    if isinstance(config, (QwenSettings, QwenVoiceDesignSettings)):
         return QwenGeneration(**raw)
     return None
 
@@ -596,6 +635,11 @@ def run_app(data: Path, port: int) -> None:
     )
 
     class LocalServer(uvicorn.Server):
+        async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+            await super().startup(sockets=sockets)
+            if self.started:
+                print(f"Open in your browser: http://{self.config.host}:{self.config.port}", flush=True)
+
         def handle_exit(self, sig: int, frame: Any) -> None:
             ctl = getattr(api.state, "controller", None)
             if ctl is not None:

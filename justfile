@@ -40,7 +40,7 @@ test:
 
 # Compare local Silero, F5 and Qwen recordings in a browser.
 [continue]
-gui *args:
+@gui *args:
     # The Lumivox workspace suppresses the standalone CPU ONNX package.
     ort=''; if [ "$(uv workspace dir)" != "$PWD" ]; then ort='--with onnxruntime-gpu==1.25.1'; fi; \
         uv run --extra silero --extra qwen --extra f5 --extra rvc --extra rvc-index --extra normalize --extra accent $ort python -m tools.tts_gui {{args}}

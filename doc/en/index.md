@@ -329,6 +329,19 @@ same output; it does not preserve speaker identity across different text. For
 replay, use an explicit numeric seed (including in GUI auto-seed mode) and keep
 model, reference files and all other settings unchanged.
 
+## Design Russian speech with Qwen3-TTS
+
+Install `uv add '/path/to/ttslab[qwen]'` and use the separate local VoiceDesign
+checkpoint, including `speech_tokenizer/`. `QwenVoiceDesignTTS(Path(...))` needs
+no audio or transcript reference. `synthesize(text, *, instruct, generation=...)`
+yields one complete 24 kHz mono S16LE block; join it when a complete buffer is
+needed. `synthesize_batch(...)` returns an ordered list of complete blocks with
+string broadcasting or index-paired sequences. See the skill's shared
+[VoiceDesign setup, runnable examples, batch guidance and prompt candidates](../llm/lumivox-ttslab/references/qwen.md#qwen-voicedesign-complete-russian-speech-without-a-reference).
+Use 1–32 nonblank pairs; start with 8–16 short phrases on a 16 GB RTX 5070 Ti.
+Long outputs can exhaust memory. Save the seed, order and batch boundaries;
+regrouping changes the audio. Candidate prompts are not guaranteed controls.
+
 ## Normalize Russian text
 
 Install `uv add '/path/to/ttslab[normalize]'`. This extra uses

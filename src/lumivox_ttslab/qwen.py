@@ -1,4 +1,4 @@
-"""Blocking incremental Russian Qwen3-TTS inference with one local ICL voice."""
+"""Russian Qwen3-TTS inference with a local ICL reference or a voice description."""
 
 import gc
 import math
@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Lock
 from contextlib import suppress
 from dataclasses import dataclass
-from collections.abc import Generator
+from collections.abc import Sequence, Generator
 from concurrent.futures import CancelledError
 
 from lumivox_core.logger import Logger
@@ -25,7 +25,7 @@ _RNG_LOCK = Lock()
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class QwenGeneration:
-    """Per-phrase CUDA seed and Talker sampling options. None draws a new seed per phrase."""
+    """CUDA seed and Talker sampling options. None draws a new seed per phrase or VoiceDesign batch."""
 
     seed: int | None = 42
     temperature: float = 0.9
@@ -50,6 +50,34 @@ class QwenGeneration:
                 raise ValueError(f"{name} must be finite and positive")
         if self.top_p > 1:
             raise ValueError("top_p must not exceed 1")
+
+
+def _pcm(audio: Any) -> bytes:
+    import numpy as np
+
+    if audio.ndim != 1 or not audio.size or not np.isfinite(audio).all():
+        raise RuntimeError("invalid Qwen audio block")
+    scaled = audio * 32768.0
+    np.clip(scaled, -32768, 32767, out=scaled)
+    pcm: bytes = np.rint(scaled, out=scaled).astype("<i2").tobytes()
+    return pcm
+
+
+def _items(value: str | Sequence[str], name: str) -> list[str]:
+    if isinstance(value, str):
+        value = (value,)
+    if not isinstance(value, Sequence):
+        raise TypeError(f"{name} must be a string or sequence of strings")
+    if len(value) > 32:
+        raise ValueError("VoiceDesign supports at most 32 pairs per call")
+    items = []
+    for item in value:
+        if not isinstance(item, str):
+            raise TypeError(f"{name} must contain strings")
+        items.append(item.strip())
+    if not items or not all(items):
+        raise ValueError(f"{name} must not be empty")
+    return items
 
 
 def _cuda_rng() -> Any:
@@ -205,8 +233,6 @@ class QwenTTS:
         return self._prompt
 
     def _decode(self, text: str, generation: QwenGeneration) -> Generator[bytes]:
-        import numpy as np
-
         stream = self._engine.generate_voice_clone_streaming(
             text=text,
             voice_clone_prompt=self._voice(text),
@@ -226,12 +252,10 @@ class QwenTTS:
             for audio, rate, timing in _seeded_blocks(self._engine, stream, generation.seed):
                 if timing["total_steps_so_far"] > _MAX_FRAMES or audio.size > remaining:
                     raise RuntimeError("Qwen generation truncated at duration limit")
-                if rate != self.sample_rate or audio.ndim != 1 or not audio.size or not np.isfinite(audio).all():
+                if rate != self.sample_rate:
                     raise RuntimeError("invalid Qwen audio block or sample rate")
                 remaining -= audio.size
-                scaled = audio * 32768.0
-                np.clip(scaled, -32768, 32767, out=scaled)
-                yield np.rint(scaled, out=scaled).astype("<i2").tobytes()
+                yield _pcm(audio)
             if remaining == self.sample_rate * 60:
                 raise RuntimeError("Qwen produced no audio")
         finally:
@@ -268,3 +292,122 @@ class QwenTTS:
             with self._lock:
                 if self._active is stream:
                     self._cancel()
+
+
+def _load_design(model: Path) -> Any:
+    if not model.is_dir():
+        raise NotADirectoryError(model)
+    import torch
+    from qwen_tts import Qwen3TTSModel
+
+    engine = Qwen3TTSModel.from_pretrained(
+        str(model), device_map="cuda", dtype=torch.bfloat16, attn_implementation="sdpa", local_files_only=True
+    )
+    if engine.model.tts_model_type != "voice_design":
+        raise ValueError("expected a Qwen VoiceDesign checkpoint")
+    return engine
+
+
+class QwenVoiceDesignTTS:
+    """Reference-free Russian synthesis. One resident CUDA model, one seed per complete batch."""
+
+    sample_rate: Final = 24_000
+
+    def __init__(self, model: str | Path, *, logger: Logger | None = None) -> None:
+        self._lock = Lock()
+        self._engine: Any = None
+        try:
+            self._engine = _load_design(Path(model).resolve())
+        finally:
+            if logger is not None:
+                with suppress(Exception):
+                    logger.info("qwen_voice_design_initialized", success=self._engine is not None)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        with self._lock:
+            if self._engine is not None:
+                self._engine = None
+                gc.collect()
+
+    def synthesize(
+        self, text: str, *, instruct: str, generation: QwenGeneration = QwenGeneration()
+    ) -> Generator[bytes]:
+        """Yield one complete mono S16LE phrase, not streaming fragments."""
+        if not isinstance(text, str) or not isinstance(instruct, str):
+            raise TypeError("single synthesis requires one text and one instruction")
+        yield self.synthesize_batch(text, instruct=instruct, generation=generation)[0]
+
+    def synthesize_batch(
+        self, text: str | Sequence[str], *, instruct: str | Sequence[str], generation: QwenGeneration = QwenGeneration()
+    ) -> list[bytes]:
+        """Pair sequences in order, broadcasting scalars only. Return all recordings or raise."""
+        texts, prompts = _items(text, "text"), _items(instruct, "instruct")
+        if isinstance(text, str):
+            texts *= len(prompts)
+        elif isinstance(instruct, str):
+            prompts *= len(texts)
+        elif len(texts) != len(prompts):
+            raise ValueError("text and instruct sequences must have the same length")
+        with self._lock:
+            if self._engine is None:
+                raise RuntimeError("QwenVoiceDesignTTS is closed")
+            self._check_context(texts, prompts)
+            waves, rate = self._generate(texts, prompts, generation)
+            if rate != self.sample_rate or len(waves) != len(texts):
+                raise RuntimeError("invalid VoiceDesign sample rate or batch size")
+            result = []
+            for wave in waves:
+                if wave.size > self.sample_rate * 60:
+                    raise RuntimeError("VoiceDesign generation truncated at duration limit")
+                pcm = _pcm(wave)
+                if not any(pcm):
+                    raise RuntimeError("VoiceDesign produced silent audio")
+                result.append(pcm)
+            return result
+
+    def _check_context(self, texts: list[str], prompts: list[str]) -> None:
+        engine = self._engine
+        budget = engine.model.config.talker_config.max_position_embeddings - (_MAX_FRAMES + 2)
+        for text, prompt in zip(texts, prompts, strict=True):
+            # UTF-8 bytes bound BPE length; only tokenize twice near the limit.
+            if 4 * (len(text) + len(prompt)) + 64 <= budget:
+                continue
+            encode = engine.processor.tokenizer.encode
+            # Russian full-text prefill replaces five assistant suffix tokens with
+            # five codec prefix positions plus text EOS and codec BOS.
+            positions = len(encode(engine._build_assistant_text(text))) + len(
+                encode(engine._build_instruct_text(prompt))
+            )
+            if positions + 2 > budget:
+                raise ValueError("VoiceDesign text and instruction exceed the generation context")
+
+    def _generate(self, texts: list[str], prompts: list[str], generation: QwenGeneration) -> tuple[list[Any], int]:
+        with _RNG_LOCK:
+            rng = _cuda_rng()
+            previous = rng.get_state()
+            try:
+                rng.manual_seed(secrets.randbits(32) if generation.seed is None else generation.seed)
+                # The last HF token has no following hidden state. Reserve one
+                # more decoded frame to distinguish truncation from EOS at 60 s.
+                waves, rate = self._engine.generate_voice_design(
+                    text=texts,
+                    instruct=prompts,
+                    language="Russian",
+                    max_new_tokens=_MAX_FRAMES + 2,
+                    temperature=generation.temperature,
+                    top_k=generation.top_k,
+                    top_p=generation.top_p,
+                    do_sample=generation.do_sample,
+                    repetition_penalty=generation.repetition_penalty,
+                )
+                return waves, rate
+            finally:
+                rng.set_state(previous)

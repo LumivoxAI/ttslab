@@ -14,16 +14,25 @@ from lumivox_core.logger import Logger
 from lumivox_ttslab import Reading, SpeechStream, SpeechPipeline, RussianPronunciation
 from lumivox_ttslab.f5 import F5TTS, F5Generation
 from lumivox_ttslab.rvc import RVC, Precision
-from lumivox_ttslab.qwen import QwenTTS, QwenGeneration
+from lumivox_ttslab.qwen import QwenTTS, QwenGeneration, QwenVoiceDesignTTS
 from lumivox_ttslab.accent import RussianAccent
 from lumivox_ttslab.silero import SileroTTS
 from lumivox_ttslab.normalization import NormalizedText, RussianNormalizer
 from lumivox_ttslab.pronunciation import Pronunciation
 
-from .results import Config, Result, Settings, F5Settings, QwenSettings
+from .results import Config, Result, Settings, F5Settings, QwenSettings, QwenVoiceDesignSettings
 
 Action = Literal["load", "generate", "unload", "all"]
 Slot = Literal["A", "B"]
+
+
+@dataclass(frozen=True, slots=True)
+class _VoiceDesignKey:
+    model_path: Path
+    device: str
+
+
+type _InstanceKey = Config | _VoiceDesignKey
 _HISTORY_LIMIT = 12
 
 
@@ -85,19 +94,26 @@ class Snapshot:
 @dataclass(slots=True)
 class _Instance:
     settings: Config
-    model: SileroTTS | QwenTTS | F5TTS | _Pipeline
+    model: SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | _Pipeline
     english_loaded: bool
     warnings: tuple[str, ...]
 
     def blocks(
         self,
-        text: Reading,
+        text: str | Reading,
         config: Config,
         generation: QwenGeneration | F5Generation | None = None,
         cancel: threading.Event | None = None,
         reference_text: str | Reading = "",
     ) -> Generator[bytes]:
-        if isinstance(self.model, QwenTTS):
+        if isinstance(self.model, QwenVoiceDesignTTS):
+            assert isinstance(config, QwenVoiceDesignSettings) and isinstance(text, str)
+            yield from self.model.synthesize(
+                text,
+                instruct=config.instruct,
+                generation=generation if isinstance(generation, QwenGeneration) else QwenGeneration(),
+            )
+        elif isinstance(self.model, QwenTTS):
             yield from self.model.synthesize(
                 text, generation=generation if isinstance(generation, QwenGeneration) else None
             )
@@ -111,7 +127,7 @@ class _Instance:
                 cancel=cancel,
             )
         else:
-            assert isinstance(config, Settings) and isinstance(self.model, SileroTTS)
+            assert isinstance(config, Settings) and isinstance(self.model, SileroTTS) and isinstance(text, Reading)
             yield from self.model.synthesize(text, ru_voice=config.ru_voice, en_voice=config.en_voice)
 
 
@@ -127,7 +143,7 @@ class Controller:
         self._data = data or Path(__file__).resolve().parents[2].parent / "data"
         self._lock = threading.RLock()
         self._idle = threading.Condition(self._lock)
-        self._instances: OrderedDict[Config, _Instance] = OrderedDict()
+        self._instances: OrderedDict[_InstanceKey, _Instance] = OrderedDict()
         self._estimates: dict[tuple[str, str, bool], int] = {}
         self._vram = "VRAM · нет данных"
         self._history: list[Result] = []
@@ -186,11 +202,19 @@ class Controller:
                 self._get_instance(attempt.settings, attempt)
             elif attempt.action == "generate":
                 config = attempt.settings
-                target = self._normalize(attempt.text, config.normalize_text)
+                target = (
+                    attempt.text
+                    if isinstance(config, QwenVoiceDesignSettings)
+                    else self._normalize(attempt.text, config.normalize_text)
+                )
                 normalized = target.normalized if isinstance(target, NormalizedText) else target
                 self._check_cancelled(attempt)
                 instance, setup_s = self._get_instance(config, attempt)
-                reading = None if isinstance(instance.model, _Pipeline) else instance.model.prepare(target)
+                reading = (
+                    None
+                    if isinstance(instance.model, (_Pipeline, QwenVoiceDesignTTS))
+                    else instance.model.prepare(target)
+                )
                 effective = reading.text if reading is not None else normalized
                 if len(effective.strip()) > config.max_chars:
                     raise _SetupError(f"После подготовки текст превышает лимит {config.max_chars} символов")
@@ -213,14 +237,17 @@ class Controller:
                 if isinstance(instance.model, _Pipeline):
                     blocks = self._pipeline_blocks(instance.model, attempt, segments, segment_readings)
                 else:
-                    assert reading is not None
-                    blocks = instance.blocks(
-                        reading,
-                        config,
-                        attempt.generation,
-                        attempt._cancelled,
-                        reference_reading,
-                    )
+                    if isinstance(instance.model, QwenVoiceDesignTTS):
+                        blocks = instance.blocks(attempt.text, config, attempt.generation)
+                    else:
+                        assert reading is not None
+                        blocks = instance.blocks(
+                            reading,
+                            config,
+                            attempt.generation,
+                            attempt._cancelled,
+                            reference_reading,
+                        )
                 started = time.monotonic()
                 with closing(blocks) as stream:
                     for chunk in stream:
@@ -247,7 +274,9 @@ class Controller:
                     warnings=instance.warnings,
                     generation=attempt.generation,
                     segments=tuple(segments),
-                    normalized_text=normalized if config.normalize_text else None,
+                    normalized_text=normalized
+                    if config.normalize_text and not isinstance(config, QwenVoiceDesignSettings)
+                    else None,
                     reading=reading,
                     segment_readings=tuple(segment_readings),
                 )
@@ -408,10 +437,12 @@ class Controller:
         if isinstance(settings, (QwenSettings, F5Settings)):
             if not settings.reference.resolve().is_relative_to(settings.reference.parent.resolve()):
                 raise _SetupError("Референс должен находиться в reference/.")
-        if isinstance(settings, QwenSettings):
+        if isinstance(settings, (QwenSettings, QwenVoiceDesignSettings)):
             if not settings.model_path.is_dir():
                 raise _SetupError("Укажите существующий каталог весов Qwen.")
-            if not all((settings.reference / name).is_file() for name in ("data.wav", "data.lab")):
+            if isinstance(settings, QwenSettings) and not all(
+                (settings.reference / name).is_file() for name in ("data.wav", "data.lab")
+            ):
                 raise _SetupError("Проверьте data.wav и data.lab в каталоге выбранного референса.")
         elif isinstance(settings, F5Settings):
             if not all(
@@ -427,24 +458,25 @@ class Controller:
                 raise _SetupError("Проверьте data.wav и data.lab в каталоге выбранного референса F5.")
         requested = settings
         settings = self._resolve_settings(settings)
+        cache_key = self._instance_key(settings)
         with self._lock:
-            cached = self._instances.get(settings)
+            cached = self._instances.get(cache_key)
             if cached is not None:
-                self._instances.move_to_end(settings)
+                self._instances.move_to_end(cache_key)
                 if isinstance(cached.model, _Pipeline):
                     assert isinstance(requested, Settings)
                     if cached.model.voice.precision is not requested.rvc_precision:
                         cached.model.voice.precision = requested.rvc_precision
                 return cached, None
-            self._status = "Загрузка и прогрев" if settings.warmup else "Загрузка"
+            self._status = "Загрузка и прогрев" if getattr(settings, "warmup", False) else "Загрузка"
         self._check_cancelled(attempt)
         english_loaded = False
         warnings: tuple[str, ...] = ()
         load = settings
-        if isinstance(settings, (QwenSettings, F5Settings)):
+        if isinstance(settings, (QwenSettings, QwenVoiceDesignSettings, F5Settings)):
             # Qwen and F5 are mutually exclusive VRAM residents.
             for previous in self.snapshot().loaded:
-                if isinstance(previous, (QwenSettings, F5Settings)):
+                if isinstance(previous, (QwenSettings, QwenVoiceDesignSettings, F5Settings)):
                     self._unload(previous)
         else:
             english_loaded = settings.english_path is not None and settings.english_path.is_file()
@@ -479,7 +511,7 @@ class Controller:
         with self._lock:
             cancelled = self._shutdown or attempt._cancelled.is_set()
             if not cancelled:
-                self._instances[settings] = instance
+                self._instances[cache_key] = instance
         if cancelled:
             model.close()
             raise RuntimeError("Операция отменена")
@@ -495,7 +527,7 @@ class Controller:
             if not torch.cuda.is_available():
                 raise _SetupError("CUDA недоступна. Проверьте драйвер NVIDIA или выберите Silero на CPU.")
             device = f"cuda:{torch.cuda.current_device()}"
-        if isinstance(settings, (QwenSettings, F5Settings)):
+        if isinstance(settings, (QwenSettings, QwenVoiceDesignSettings, F5Settings)):
             return replace(settings, device=device, normalize_text=False)
         return replace(
             settings,
@@ -506,7 +538,13 @@ class Controller:
             rvc_precision=Precision.AMP_FP16,
         )
 
-    def _construct(self, settings: Config) -> SileroTTS | QwenTTS | F5TTS | _Pipeline:
+    @staticmethod
+    def _instance_key(settings: Config) -> _InstanceKey:
+        if isinstance(settings, QwenVoiceDesignSettings):
+            return _VoiceDesignKey(settings.model_path, settings.device)
+        return settings
+
+    def _construct(self, settings: Config) -> SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | _Pipeline:
         if isinstance(settings, QwenSettings):
             return QwenTTS(
                 settings.model_path,
@@ -519,6 +557,8 @@ class Controller:
                 pronunciation=settings.pronunciation,
                 logger=self._logger,
             )
+        if isinstance(settings, QwenVoiceDesignSettings):
+            return QwenVoiceDesignTTS(settings.model_path, logger=self._logger)
         if isinstance(settings, F5Settings):
             return F5TTS(
                 settings.checkpoint,
@@ -559,7 +599,7 @@ class Controller:
     def _unload(self, settings: Config) -> None:
         settings = self._resolve_settings(settings)
         with self._lock:
-            instance = self._instances.pop(settings, None)
+            instance = self._instances.pop(self._instance_key(settings), None)
         if instance is not None:
             instance.model.close()
 

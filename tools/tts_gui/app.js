@@ -34,6 +34,7 @@
       domain: "",
       user: "",
     },
+    "Qwen VoiceDesign": { normalize_text: false, stress: "auto", rules: false, domain: "", user: "" },
     F5: {
       normalize_text: true,
       stress: "ruaccent",
@@ -137,6 +138,9 @@
         ...common,
       };
     }
+    if (backend === "qwen voicedesign") {
+      return { backend: "qwen-voice-design", instruct: $("vd-instruct").value.trim(), max_chars: num("vd-limit") };
+    }
     if (backend === "f5") {
       return {
         backend,
@@ -164,6 +168,13 @@
         seed: num("f5-seed"),
         speed: num("f5-speed"),
         steps: num("f5-steps"),
+      };
+    }
+    if (chosen("backend") === "Qwen VoiceDesign") {
+      return {
+        seed: bool("vd-auto-seed") ? crypto.getRandomValues(new Uint32Array(1))[0] : num("vd-seed"),
+        temperature: num("vd-temperature"), top_k: num("vd-top-k"), top_p: num("vd-top-p"),
+        do_sample: bool("vd-do-sample"), repetition_penalty: num("vd-repetition"),
       };
     }
     if (chosen("backend") === "Qwen") {
@@ -238,6 +249,7 @@
     );
     $("f5-device").disabled = !gpuDevices.length;
     fillSelect("q-reference", options.references || [], q.reference);
+    const vd = d.voice_design || {};
     $("rvc-error").textContent = options.rvc_error ? `Проверьте каталог RVC: ${options.rvc_error}` : "";
     const vals = {
       "ru-path": d.ru_path,
@@ -265,10 +277,16 @@
       "q-model": q.model_path,
       "q-limit": q.max_chars ?? 600,
       "q-warm": q.warmup ?? true,
+      "vd-model": vd.model_path,
+      "vd-limit": vd.max_chars ?? 600,
+      "vd-auto-seed": false,
+      "vd-seed": qg.seed ?? 42, "vd-temperature": qg.temperature ?? .7,
+      "vd-top-k": qg.top_k ?? 20, "vd-top-p": qg.top_p ?? .8,
+      "vd-repetition": qg.repetition_penalty ?? 1, "vd-do-sample": qg.do_sample ?? true,
     };
     for (const [id, v] of Object.entries(vals)) assign(id, v);
     if (d.backend) {
-      assign("backend", d.backend[0].toUpperCase() + d.backend.slice(1));
+      assign("backend", d.backend === "qwen-voice-design" ? "Qwen VoiceDesign" : d.backend[0].toUpperCase() + d.backend.slice(1));
     }
     if (d.stress) assign("stress", d.stress);
     $("text").value = Object.values(options.phrases || {})[0] || "";
@@ -279,7 +297,7 @@
     renderState(data);
   }
   function updateCount() {
-    const max = chosen("backend") === "Qwen"
+    const max = chosen("backend") === "Qwen VoiceDesign" ? num("vd-limit") : chosen("backend") === "Qwen"
       ? num("q-limit")
       : chosen("backend") === "F5"
       ? num("f5-limit")
@@ -294,15 +312,15 @@
   }
   function updateBackend() {
     const b = chosen("backend");
-    for (const id of ["silero", "f5", "qwen"]) {
-      $(id).hidden = id.toLowerCase() !== b.toLowerCase();
+    for (const id of ["silero", "f5", "qwen", "voice-design"]) {
+      $(id).hidden = (id === "voice-design" ? b !== "Qwen VoiceDesign" : id.toLowerCase() !== b.toLowerCase());
     }
-    $("stress").disabled = b === "Qwen";
-    $("pronunciation").disabled = b === "Qwen";
-    $("domain-rules").disabled = b === "Qwen";
-    $("user-rules").disabled = b === "Qwen";
+    $("stress").disabled = b === "Qwen" || b === "Qwen VoiceDesign";
+    $("pronunciation").disabled = b === "Qwen" || b === "Qwen VoiceDesign";
+    $("domain-rules").disabled = b === "Qwen" || b === "Qwen VoiceDesign";
+    $("user-rules").disabled = b === "Qwen" || b === "Qwen VoiceDesign";
     const rvc = b === "Silero" && bool("rvc-enabled");
-    $("normalize").disabled = false;
+    $("normalize").disabled = b === "Qwen VoiceDesign";
     $("rvc-enabled").disabled = !options.rvc_available;
     $("rvc-voice").disabled = !rvc;
     $("rvc-precision").disabled = !rvc;
@@ -326,6 +344,8 @@
       : "RVC включится только при наличии CUDA, модели RVC и bridge-артефакта.";
     $("seed").disabled = $("random-seed").disabled = bool("auto-seed");
     $("warm").disabled = false;
+    $("preview").disabled = b === "Qwen VoiceDesign";
+    $("vd-seed").disabled = $("vd-random-seed").disabled = bool("vd-auto-seed");
   }
   function savePrep() {
     const b = previousBackend;
@@ -416,6 +436,29 @@
     $("seed").disabled = $("random-seed").disabled = bool("auto-seed");
     changed();
   });
+  $("vd-instruct").addEventListener("input", () => { $("vd-selected").textContent = "Инструкция отредактирована вручную"; changed(); });
+  $("vd-auto-seed").addEventListener("input", () => { $("vd-seed").disabled = $("vd-random-seed").disabled = bool("vd-auto-seed"); changed(); });
+  $("vd-random-seed").onclick = () => { $("vd-seed").value = String(crypto.getRandomValues(new Uint32Array(1))[0]); changed(); };
+  const voiceFields = ["age", "gender", "pitch", "timbre", "pace", "projection", "mood", "articulation"];
+  function composeVoice(random = false) {
+    const values = {};
+    for (const key of voiceFields) {
+      const select = $(`vd-${key}`);
+      if (random) select.selectedIndex = Math.floor(Math.random() * select.options.length);
+      values[key] = select.value;
+    }
+    const { age, gender, pitch, timbre, pace, projection, mood, articulation } = values;
+    const article = age === "elderly" ? "An" : "A";
+    $("vd-instruct").value = `${article} ${age} ${gender} with a ${pitch}, ${timbre} voice. ` +
+      `Mood: ${mood}. Pace: ${pace}. Delivery: ${projection}. Articulation: ${articulation}.`;
+    $("vd-selected").textContent = `Выбрано: ${Object.values(values).join(" · ")}`;
+    changed();
+  }
+  $("compose-voice").onclick = () => composeVoice();
+  $("random-voice").onclick = () => composeVoice(true);
+  for (const key of voiceFields) {
+    $(`vd-${key}`).addEventListener("change", () => composeVoice());
+  }
   $("random-seed").onclick = () => {
     $("seed").value = String(crypto.getRandomValues(new Uint32Array(1))[0]);
     changed();
@@ -517,6 +560,16 @@
   $("reset-silero").onclick = () => {
     restore(defaults.silero || defaults);
   };
+  $("reset-voice-design").onclick = () => {
+    const q = defaults.qwen_generation || {};
+    assign("vd-model", defaults.voice_design?.model_path);
+    assign("vd-limit", defaults.voice_design?.max_chars ?? 600);
+    assign("vd-seed", q.seed ?? 42); assign("vd-auto-seed", false);
+    assign("vd-temperature", q.temperature ?? .7); assign("vd-top-k", q.top_k ?? 20);
+    assign("vd-top-p", q.top_p ?? .8); assign("vd-repetition", q.repetition_penalty ?? 1);
+    assign("vd-do-sample", q.do_sample ?? true);
+    changed();
+  };
   $("reset-qwen").onclick = () => {
     const q = defaults.qwen_generation || {};
     for (
@@ -542,7 +595,7 @@
           : (value || []).map((x) => `${x.regex ? "re:" : ""}${x.pattern} => ${x.replacement}`).join("\n");
     assign(
       "backend",
-      c.backend === "silero" ? "Silero" : c.backend === "f5" ? "F5" : "Qwen",
+      c.backend === "silero" ? "Silero" : c.backend === "f5" ? "F5" : c.backend === "qwen-voice-design" ? "Qwen VoiceDesign" : "Qwen",
     );
     assign("normalize", c.normalize_text);
     assign("stress", p.stress);
@@ -574,12 +627,21 @@
         "frames": c.frames ?? c.chunk_size,
         "full": c.non_streaming_mode,
         "q-warm": c.warmup,
+        "vd-model": c.model_path,
+        "vd-limit": c.max_chars,
+        "vd-instruct": c.instruct,
       })
     ) assign(id, v);
     if (c.backend === "f5" && g) {
       assign("f5-seed", g.seed);
       assign("f5-speed", g.speed);
       assign("f5-steps", g.steps);
+    }
+    if (c.backend === "qwen-voice-design" && g) {
+      assign("vd-seed", g.seed); assign("vd-auto-seed", false);
+      assign("vd-temperature", g.temperature); assign("vd-top-k", g.top_k);
+      assign("vd-top-p", g.top_p); assign("vd-do-sample", g.do_sample);
+      assign("vd-repetition", g.repetition_penalty);
     }
     if (c.backend === "qwen" && g) {
       assign("seed", g.seed);
@@ -590,6 +652,7 @@
       assign("do-sample", g.do_sample);
       assign("repetition", g.repetition_penalty);
     }
+    if (c.backend === "qwen-voice-design") $("vd-selected").textContent = `Инструкция: ${c.instruct || "—"}`;
     if (text != null) $("text").value = text;
     previousBackend = chosen("backend");
     savePrep();
@@ -603,7 +666,9 @@
     const config = clip.settings || {};
     const generation = clip.generation || {};
     const backend = config.backend;
-    const voice = backend === "qwen"
+    const voice = backend === "qwen-voice-design"
+      ? `${config.instruct || ""}`
+      : backend === "qwen"
       ? `${config.reference || ""} · блок ${config.chunk_size ?? config.frames ?? ""} · ${
         config.non_streaming_mode ? "весь текст" : "по шагам"
       }`
@@ -625,7 +690,7 @@
     const summary = document.createElement("div");
     summary.className = "clip-meta";
     const level = clip.lufs == null ? "LUFS недоступны" : `${seconds(clip.lufs, 2)} LUFS`;
-    summary.textContent = `${backend || ""} · ${voice} · ударения: ${predictor} · правила: ${
+    summary.textContent = `${backend || ""} · ${voice} · ${backend === "qwen-voice-design" ? `seed ${generation.seed ?? "—"} · ` : ""}ударения: ${predictor} · правила: ${
       config.pronunciation?.rules ? "вкл." : "выкл."
     } · первый PCM ${seconds(clip.first_pcm_s, 3)} с · ${seconds(clip.duration_s, 2)} с · ${
       clip.sample_rate || "—"

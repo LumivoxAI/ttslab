@@ -6,7 +6,7 @@ from lumivox_ttslab import PronunciationRule, RussianPronunciation
 from lumivox_ttslab.rvc import Precision
 from lumivox_ttslab.pronunciation import Stress
 
-from .results import F5_MODELS, DEFAULT_F5_MODEL, Settings, F5Settings, QwenSettings
+from .results import F5_MODELS, DEFAULT_F5_MODEL, Settings, F5Settings, QwenSettings, QwenVoiceDesignSettings
 
 
 def pronunciation_rules(value: str) -> tuple[PronunciationRule, ...]:
@@ -29,6 +29,7 @@ def pronunciation_rules(value: str) -> tuple[PronunciationRule, ...]:
 DEFAULT_REFERENCE = "yuliya_gorokhova_v2_short"
 QWEN_MODEL = "model/qwen3-tts/qwen3-tts-12hz-1.7b-ru-stress-cf/c16b3af3db3095120efc1ebb73f6522442bcb3b1"
 F5_VOCOS = "model/vocos/vocos-mel-24khz"
+QWEN_VOICE_DESIGN_MODEL = "model/qwen3-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/5ecdb67327fd37bb2e042aab12ff7391903235d3"
 
 
 def qwen_settings(
@@ -57,6 +58,10 @@ def qwen_settings(
         int(limit),
         normalize_text=normalize_text,
     )
+
+
+def qwen_voice_design_settings(root: Path, instruct: str, device: str, max_chars: int) -> QwenVoiceDesignSettings:
+    return QwenVoiceDesignSettings(root / QWEN_VOICE_DESIGN_MODEL, instruct, device=device, max_chars=max_chars)
 
 
 def f5_settings(

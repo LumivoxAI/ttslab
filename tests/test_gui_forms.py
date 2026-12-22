@@ -4,7 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from tools.tts_gui.forms import settings, f5_settings, load_phrases, pronunciation_rules
+from tools.tts_gui.forms import (
+    QWEN_VOICE_DESIGN_MODEL,
+    settings,
+    f5_settings,
+    load_phrases,
+    pronunciation_rules,
+    qwen_voice_design_settings,
+)
 
 
 def test_help_without_site_packages() -> None:
@@ -41,6 +48,23 @@ def test_f5_settings_defaults_and_limits(tmp_path: Path) -> None:
             f5_settings(tmp_path, "voice", "cuda", *values)
     with pytest.raises(ValueError):
         f5_settings(tmp_path, "../voice", "cuda", 42, 1.0, 32, 600)
+
+
+def test_voice_design_form_is_reference_free_and_validates_instruction(tmp_path: Path) -> None:
+    config = qwen_voice_design_settings(tmp_path, "A warm woman speaking clearly.", "cuda:0", 300)
+    assert config.model_path == tmp_path / QWEN_VOICE_DESIGN_MODEL
+    assert config.instruct == "A warm woman speaking clearly."
+    assert config.max_chars == 300 and config.device == "cuda:0"
+    assert not hasattr(config, "reference")
+    for instruction, device, limit in (
+        ("", "cuda", 600),
+        ("voice", "cuda:-1", 600),
+        ("voice", "cpu", 600),
+        ("voice", "cuda", True),
+        ("voice", "cuda", 601),
+    ):
+        with pytest.raises((TypeError, ValueError)):
+            qwen_voice_design_settings(tmp_path, instruction, device, limit)
 
 
 def test_pronunciation_rules_form_preserves_literal_and_regex_rules() -> None:

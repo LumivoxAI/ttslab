@@ -32,7 +32,7 @@ uv run python -c 'from lumivox_ttslab import write_wav; write_wav("silence.wav",
 ```
 
 Run `just gui` to [compare Silero, CUDA Qwen and CUDA F5](doc/en/development.md#listening-tool)
-in a browser at `http://127.0.0.1:8080`. Stop with Ctrl+C. The Russian web UI, local server and TOML writer
+in a browser. Open the URL printed at startup (default `http://127.0.0.1:8080`). Stop with Ctrl+C. The Russian web UI, local server and TOML writer
 are development-only; the library does not play audio. The interface previews the
 selected pronunciation profile, prepared readings and applied corrections locally.
 For a local blind listening session, see the [Qwen Parity A/B test](doc/en/development.md#blind-parity-test).
@@ -51,6 +51,16 @@ loaded locally. No playback or incremental text input. Generation uses a fixed
 seed by default (`QwenGeneration(seed=42, ...)`) and exposes sampling controls
 with per-request overrides; this is replay-oriented, not a speaker-identity
 guarantee across texts. See the [API guide](doc/en/index.md#reproducible-qwen-generation).
+
+The same `[qwen]` extra also provides reference-free `QwenVoiceDesignTTS` for
+complete Russian phrases with a free-form voice instruction. It uses separate
+Qwen3-TTS-12Hz-1.7B-VoiceDesign local weights; no reference audio or transcript
+is passed. `synthesize()` yields one complete 24 kHz mono S16LE block, while
+`synthesize_batch()` returns an ordered list for paired/broadcast text and
+instruction inputs (1–32 pairs). Measure batch size on the
+target GPU; no speedup, safe size or voice-attribute control is guaranteed.
+See the [English](doc/en/index.md#design-russian-speech-with-qwen3-tts) and
+[Russian](doc/ru/index.md#синтез-русской-речи-с-qwen-voicedesign) guides.
 
 The independent `[f5]` extra adds [F5-TTS](doc/en/index.md#synthesize-russian-speech-with-f5-tts)
 on CUDA with selectable ESpeech SFT-256K and RL-V2 checkpoints. In the GUI,

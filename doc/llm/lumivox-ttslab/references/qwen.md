@@ -64,6 +64,105 @@ for early exits and consumer exceptions. Adapter `close()` is idempotent and
 waits only for the current block. Resuming an interrupted generator raises
 `concurrent.futures.CancelledError`; new synthesis after close raises `RuntimeError`.
 
+## Qwen VoiceDesign: complete Russian speech without a reference
+
+Install `uv add '/path/to/ttslab[qwen]'`. Use a trusted local
+[Qwen3-TTS-12Hz-1.7B-VoiceDesign snapshot](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign/tree/5ecdb67327fd37bb2e042aab12ff7391903235d3), including `speech_tokenizer/`;
+the workspace snapshot is
+`data/model/qwen3-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/5ecdb67327fd37bb2e042aab12ff7391903235d3`.
+This separate checkpoint takes Russian text and a free-form instruction, without
+reference audio or transcript. It requires the same BF16-capable NVIDIA/CUDA
+setup and system SoX as [QwenTTS](qwen.md#stream-russian-speech-with-qwen3-tts).
+
+```python
+from pathlib import Path
+from lumivox_ttslab.qwen import QwenGeneration, QwenVoiceDesignTTS
+
+model = Path("data/model/qwen3-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/5ecdb67327fd37bb2e042aab12ff7391903235d3")
+with QwenVoiceDesignTTS(model) as tts:
+    pcm = b"".join(tts.synthesize(
+        "Сирена",
+        instruct="A sleepy young man speaking quietly with a slightly hoarse voice.",
+        generation=QwenGeneration(seed=42),
+    ))
+    assert tts.sample_rate == 24000 and pcm and len(pcm) % 2 == 0
+```
+
+`synthesize(text, *, instruct, generation=QwenGeneration())` yields one complete
+mono S16LE `bytes` block at 24 kHz. Join the yielded block(s) if the consumer
+needs a single buffer. Pass the raw Russian phrase; do not call `prepare()` and
+do not pass audio or transcript references. `QwenVoiceDesignTTS(model: Path,
+*, logger=None)` is a context manager with `close()`.
+
+`synthesize_batch(text, *, instruct, generation=QwenGeneration())` instead
+returns an ordered `list[bytes]`, one complete block per input pair. Each input
+can be a string or sequence. One text broadcasts over an instruction sequence,
+and one instruction broadcasts over texts. Two sequences pair by index, never as
+a Cartesian product. Empty batches and unequal sequence lengths fail before
+inference. A single generation profile/seed applies to the whole call; there
+are no per-item seeds. One seed per call does not imply voice identity or
+independent replay for each phrase. Replays depend on fixed model, settings,
+environment, order and batch boundaries; do not assume equality after
+regrouping.
+
+This bounded example groups short phrases, writes each successful result
+locally, and varies the seed per batch. Adapt the output location as needed.
+
+```python
+from itertools import batched
+from pathlib import Path
+from lumivox_ttslab import write_wav
+from lumivox_ttslab.qwen import QwenGeneration, QwenVoiceDesignTTS
+
+instructions = (
+    "A sleepy young man speaking quietly with a slightly hoarse voice.",
+    "An elderly woman calling out clearly and quickly.",
+)
+requests = (
+    (text, instruction)
+    for instruction in instructions
+    for text in ("Сирена", "Серена", "Сирена включи свет", "Серена включи свет")
+)
+with QwenVoiceDesignTTS(Path("/local/voicedesign-model")) as tts:
+    for batch_id, batch in enumerate(batched(requests, 4)):
+        texts, prompts = zip(*batch)
+        blocks = tts.synthesize_batch(
+            texts, instruct=prompts, generation=QwenGeneration(seed=42 + batch_id))
+        for item_id, ((text, prompt), pcm) in enumerate(zip(batch, blocks)):
+            write_wav(f"voicedesign-{batch_id}-{item_id}.wav", pcm,
+                      sample_rate=tts.sample_rate)
+            print(text, prompt)
+```
+
+Use 1–32 nonblank pairs. On an RTX 5070 Ti (16 GB, BF16), try 8–16 short
+phrases of similar duration first. At 32, isolated calls peaked at 6.77 GiB
+allocated versus 10.38 GiB with longer commands; 64 ran out of memory.
+These are probes, not guarantees. A long outlier can inflate the whole decode.
+Each formatted text + instruction must fit the 32,768-position Talker context
+including codec tokens and 752 reserved generation steps. This is not a
+character limit. Audio beyond 60 seconds or silent PCM fails the entire call.
+With the same 32 inputs and seed, 32/32 waveforms replayed exactly locally;
+regrouping into two batches of 16 reproduced none. Save batch boundaries.
+The caller owns grouping, persistence and resumption. Measure memory and
+accepted quality for the actual workload, checking varied durations and
+instructions for padding/truncation, silence, incorrect pairings and failures.
+Never silently skip, reorder or substitute failed outputs; TTSlab does not
+buffer a corpus.
+
+`instruct` is free text, not an enum. Keep Russian speech separate from the
+instruction; short English descriptions are useful candidates, not guaranteed
+controls (particularly for Russian). Examples above cover voice/age, timbre,
+pace/projection and mood/articulation. Other wording is allowed; listen to
+actual results rather than assuming an attribute is reliable. Try male/female,
+young adult/middle-aged/elderly, low-pitched/mid-range/high-pitched,
+warm/bright/raspy/breathy/nasal, slow/conversational/fast/rushed,
+soft-spoken/whispering/calling out/shouting, sleepy/cheerful/impatient/annoyed,
+clearly articulated/mumbling/slurred. On short Russian calls the two example
+prompts gave different median pitch estimates (~101 vs ~221 Hz); this does
+not isolate age, mood or speed. The first prompt sometimes produced long
+outliers. Do not rely on RU Stress CF's `+` syntax. Check stress by ear.
+See [GUI controls and replay](gui.md#qwen-voicedesign).
+
 ## Reproducible Qwen generation
 
 `QwenGeneration` is immutable. Its defaults are `seed=42`, `temperature=0.9`,

@@ -86,7 +86,7 @@ uv run --extra qwen --with onnxruntime-gpu==1.25.1 pytest -m model tests/test_qw
 In the Silero panel, «SpeechPipeline · обработка сегментами» compares completed whole-clip inference with the actual `SpeechPipeline.silero()` path. Pipeline mode forces normalization and warmup on, retains the chosen pronunciation profile, feeds original text once, and collects full converted segments before playback; it is not realtime. TOML records original-text offsets. RVC is enabled by default when its dependencies and trusted local deployment are installed; there is no RVC mode selector. RVC requires CUDA with Russian xenia, no English weights, and `windowed=False`; English/mixed text and prepared segments of 41 seconds or longer are rejected. There is no classic mode, context PCM, generic converter or source-audio export. See the [RVC guide](../llm/lumivox-ttslab/references/rvc.md) for artifact deployment.
 
 Run `just gui` (or `uv run --extra silero --extra qwen --extra f5 --extra rvc --extra rvc-index --extra normalize --extra accent --with onnxruntime-gpu==1.25.1 python -m tools.tts_gui`) in the checkout
-and open `http://127.0.0.1:8080`. Omit the ONNX `--with` outside the Lumivox workspace.
+and open the URL printed at startup (default `http://127.0.0.1:8080`). Omit the ONNX `--with` outside the Lumivox workspace.
 Use `just gui --help` for `--port` and `--data`.
 Press Ctrl+C once to cancel pending work, finish the current model call or block and release weights.
 The header cycles auto, light and dark themes; the browser remembers the choice.
@@ -101,7 +101,7 @@ Pick Russian and English voices directly on the Silero panel; switching speakers
 reuses loaded weights. The Silero panel contains the CPU (default) and
 available CUDA GPU dropdown and file paths. The Silero panel accepts
 limits of 1–10000 trimmed characters (600 by default); audio is limited to 60 s.
-«Нормализовать текст» is available for all engines. «Ударения» selects `auto`,
+«Нормализовать текст» is unavailable for VoiceDesign. «Ударения» selects `auto`,
 `none` or `ruaccent`; «Правила произношения» toggles only the narrow system rules.
 The «Словари произношения» editor accepts one `word/phrase => replacement` per
 line in the domain or user tier; prefix a regex pattern with `re:`. The settings
@@ -119,7 +119,7 @@ same profile. Qwen converts manual `+` marks but receives no external accentor
 output. Install `[normalize]` for NormNorm and `[accent]` with local RUAccent
 assets for `ruaccent` or F5 `auto`.
 
-All three engines load on demand. Silero on CPU without RVC needs neither CUDA nor Qwen/F5 artifacts.
+All engines load on demand. Silero on CPU without RVC needs neither CUDA nor Qwen/F5 artifacts.
 Use the [Qwen prerequisites](index.md#stream-russian-speech-with-qwen3-tts) and the
 model test layout. Select Qwen, set the snapshot directory if needed, and pick a
 `reference/<id>/data.wav` and `data.lab` pair (default `yuliya_gorokhova_v2_short`).
@@ -133,6 +133,23 @@ copy the displayed seed to replay it. Do not expect speaker identity across diff
 texts. Talker settings do not make predictor output deterministic. Avoid unrelated
 concurrent sampling on the same GPU. Both stream to the worker;
 playback waits for completion. New Qwen settings replace the previous Qwen instance.
+
+### Qwen VoiceDesign in the listening tool
+
+Select the VoiceDesign mode to use the local
+`model/qwen3-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign/5ecdb67327fd37bb2e042aab12ff7391903235d3`
+snapshot (including `speech_tokenizer/`). This path is independent of the RU
+Stress CF reference model. No reference WAV or transcript is used. Enter Russian
+speech text and compose a free-form instruction: choose voice/age, pitch/timbre,
+pace/projection and mood/articulation manually, or explicitly request a random
+configuration. The selected values are shown before synthesis; edit the
+resulting instruction directly if needed. The chosen values and edited
+instruction remain in the UI until changed, so rerun them or compare outputs
+while changing only the seed. History/TOML records the actual instruction, seed
+and effective generation settings. Candidate attributes are suggestions, not
+guaranteed controls on Russian speech. See the [consumer guide](index.md#design-russian-speech-with-qwen3-tts).
+
+### F5
 
 Select «Модель» and choose «SFT-256K» (default) or «RL-V2». «Референс» selects the local
 reference. For both models «Seed» defaults to 42 (0–2147483647), «Скорость» to 1.0

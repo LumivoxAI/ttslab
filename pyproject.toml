@@ -101,7 +101,7 @@ strict = true
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
-module = ["torch", "torch.*", "torchaudio.*", "vocos", "faster_qwen3_tts", "soundfile", "transformers", "faiss", "soxr"]
+module = ["torch", "torch.*", "torchaudio.*", "vocos", "faster_qwen3_tts", "qwen_tts", "soundfile", "transformers", "faiss", "soxr"]
 follow_imports = "skip"
 ignore_missing_imports = true
 

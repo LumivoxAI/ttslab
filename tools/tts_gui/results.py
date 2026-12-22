@@ -119,6 +119,28 @@ class QwenSettings:
 
 
 @dataclass(frozen=True, slots=True)
+class QwenVoiceDesignSettings:
+    model_path: Path
+    instruct: str
+    device: str = "cuda"
+    max_chars: int = 600
+    normalize_text: bool = False
+    backend = "qwen-voice-design"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.model_path, Path):
+            raise TypeError("model_path must be a Path")
+        if not isinstance(self.instruct, str) or not self.instruct.strip():
+            raise ValueError("Добавьте инструкцию для голоса")
+        if not re.fullmatch(r"cuda(?::[0-9]+)?", self.device):
+            raise ValueError("Устройство VoiceDesign: cuda или cuda:N")
+        if isinstance(self.max_chars, bool) or not isinstance(self.max_chars, int) or not 1 <= self.max_chars <= 600:
+            raise ValueError("Лимит VoiceDesign — от 1 до 600 знаков")
+        if not isinstance(self.normalize_text, bool):
+            raise TypeError("normalize_text must be a bool")
+
+
+@dataclass(frozen=True, slots=True)
 class F5Settings:
     checkpoint: Path
     vocab: Path
@@ -147,7 +169,7 @@ class F5Settings:
             raise ValueError("Лимит F5 — от 1 до 600 символов")
 
 
-type Config = Settings | QwenSettings | F5Settings
+type Config = Settings | QwenSettings | QwenVoiceDesignSettings | F5Settings
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,19 +229,25 @@ def _reading_fields(reading: Reading | None) -> dict[str, object]:
 def metadata(result: Result) -> bytes:
     """Serialize the exact immutable run snapshot as readable UTF-8 TOML."""
     level = result.lufs
+    config = result.settings
+    preparation = (
+        {"normalize": False, "external_preparation": False}
+        if isinstance(config, QwenVoiceDesignSettings)
+        else {
+            "normalize": config.normalize_text,
+            "stress": config.pronunciation.stress,
+            "rules": config.pronunciation.rules,
+            "domain_rules": len(config.pronunciation.domain),
+            "user_rules": len(config.pronunciation.user),
+            **({"normalized": result.normalized_text} if result.normalized_text is not None else {}),
+            **_reading_fields(result.reading),
+        }
+    )
     document: dict[str, Any] = {
         "stem": result.stem,
         "text": result.text,
         "backend": result.settings.backend,
-        "text_preparation": {
-            "normalize": result.settings.normalize_text,
-            "stress": result.settings.pronunciation.stress,
-            "rules": result.settings.pronunciation.rules,
-            "domain_rules": len(result.settings.pronunciation.domain),
-            "user_rules": len(result.settings.pronunciation.user),
-            **({"normalized": result.normalized_text} if result.normalized_text is not None else {}),
-            **_reading_fields(result.reading),
-        },
+        "text_preparation": preparation,
         "ttslab_version": _VERSION,
         "first_pcm_s": result.first_pcm_s,
         "sample_rate": result.sample_rate,
@@ -230,12 +258,23 @@ def metadata(result: Result) -> bytes:
         "rtf": result.rtf,
         "settings": {
             "device": result.settings.device,
-            "warmup": result.settings.warmup,
+            "warmup": getattr(result.settings, "warmup", False),
             "max_chars": result.settings.max_chars,
         },
     }
-    config = result.settings
-    if isinstance(config, QwenSettings):
+    if isinstance(config, QwenVoiceDesignSettings):
+        document["model"] = {"model_path": str(config.model_path), "language": "Russian"}
+        document["settings"].update(model_path=str(config.model_path), instruct=config.instruct)
+        if isinstance(result.generation, QwenGeneration):
+            document["generation"] = {
+                "seed": result.generation.seed,
+                "temperature": result.generation.temperature,
+                "top_k": result.generation.top_k,
+                "top_p": result.generation.top_p,
+                "do_sample": result.generation.do_sample,
+                "repetition_penalty": result.generation.repetition_penalty,
+            }
+    elif isinstance(config, QwenSettings):
         document["model"] = {"reference": config.reference.name, "language": "Russian"}
         if isinstance(result.generation, QwenGeneration):
             document["generation"] = {
@@ -294,18 +333,19 @@ def metadata(result: Result) -> bytes:
             document["model"].update(en="v3_en.pt", en_voice=config.en_voice)
         else:
             document["settings"]["requested_en_voice"] = config.en_voice
-    document["settings"]["pronunciation"] = {
-        "stress": config.pronunciation.stress,
-        "rules": config.pronunciation.rules,
-        "domain": [
-            {"pattern": rule.pattern, "replacement": rule.replacement, "regex": rule.regex}
-            for rule in config.pronunciation.domain
-        ],
-        "user": [
-            {"pattern": rule.pattern, "replacement": rule.replacement, "regex": rule.regex}
-            for rule in config.pronunciation.user
-        ],
-    }
+    if not isinstance(config, QwenVoiceDesignSettings):
+        document["settings"]["pronunciation"] = {
+            "stress": config.pronunciation.stress,
+            "rules": config.pronunciation.rules,
+            "domain": [
+                {"pattern": rule.pattern, "replacement": rule.replacement, "regex": rule.regex}
+                for rule in config.pronunciation.domain
+            ],
+            "user": [
+                {"pattern": rule.pattern, "replacement": rule.replacement, "regex": rule.regex}
+                for rule in config.pronunciation.user
+            ],
+        }
     if level is not None:
         document["lufs"] = level
     if result.setup_s is not None:

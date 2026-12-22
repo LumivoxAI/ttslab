@@ -55,6 +55,7 @@
             <select id="backend">
               <option>Silero</option>
               <option>Qwen</option>
+              <option>Qwen VoiceDesign</option>
               <option>F5</option>
             </select>
             <div class="form-grid">
@@ -157,6 +158,36 @@
             </div>
             <p
               class="muted">Референс: reference/&lt;имя&gt;/data.wav (моно, до 12 с) и data.lab (UTF-8). F5 · 24 кГц · CUDA.</p>
+          </section>
+          <section class="card" id="voice-design" hidden>
+            <h2>Qwen VoiceDesign · голос по описанию</h2>
+            <div class="form-grid">
+              <label>Модель весов<input id="vd-model" readonly></label>
+              <label>Лимит знаков<input id="vd-limit" type="number" min="1" max="600"></label>
+              <label>Возраст<select id="vd-age"><option value="young adult">Молодой взрослый</option><option value="middle-aged">Среднего возраста</option><option value="elderly">Пожилой</option></select></label>
+              <label>Голос<select id="vd-gender"><option value="man">Мужской</option><option value="woman">Женский</option></select></label>
+              <label>Высота<select id="vd-pitch"><option value="low-pitched">Низкая</option><option value="mid-range">Средняя</option><option value="high-pitched">Высокая</option></select></label>
+              <label>Тембр<select id="vd-timbre"><option value="warm">Тёплый</option><option value="bright">Яркий</option><option value="raspy">Хриплый</option><option value="breathy">Воздушный</option><option value="nasal">Носовой</option></select></label>
+              <label>Темп<select id="vd-pace"><option value="conversational">Разговорный</option><option value="slow">Медленный</option><option value="fast">Быстрый</option><option value="rushed">Торопливый</option></select></label>
+              <label>Подача<select id="vd-projection"><option value="soft-spoken">Тихо</option><option value="whispering">Шёпотом</option><option value="calling out">Зовёт громко</option><option value="shouting">Кричит</option></select></label>
+              <label>Настроение<select id="vd-mood"><option value="sleepy">Сонное</option><option value="cheerful">Весёлое</option><option value="impatient">Нетерпеливое</option><option value="annoyed">Раздражённое</option></select></label>
+              <label>Артикуляция<select id="vd-articulation"><option value="clearly articulated">Чёткая</option><option value="mumbling">Бормочет</option><option value="slurred">Смазанно</option></select></label>
+            </div>
+            <div class="toolbar"><button id="random-voice" class="quiet">Случайная комбинация</button><button id="compose-voice" class="quiet">Собрать из выбранного</button></div>
+            <button id="reset-voice-design" class="quiet">Сбросить параметры</button>
+            <div class="form-grid">
+              <label>Seed<input id="vd-seed" type="number"></label>
+              <button id="vd-random-seed" class="quiet">Случайный seed</button>
+              <label class="check"><input id="vd-auto-seed" type="checkbox"> Авто</label>
+              <label>Температура<input id="vd-temperature" type="number" step="any"></label>
+              <label>Top-k<input id="vd-top-k" type="number"></label>
+              <label>Top-p<input id="vd-top-p" type="number" min="0" max="1" step="any"></label>
+              <label>Штраф повторов<input id="vd-repetition" type="number" step="any"></label>
+              <label class="check"><input id="vd-do-sample" type="checkbox"> Сэмплирование</label>
+            </div>
+            <p id="vd-selected" class="muted" aria-live="polite"></p>
+            <label>Инструкция (редактируемая)<textarea id="vd-instruct" rows="3"></textarea></label>
+            <p class="muted">Инструкция задаёт голос и манеру речи; текст остаётся русским. Значения — подсказки, не гарантированные регуляторы.</p>
           </section>
           <section class="card"
             id="qwen">

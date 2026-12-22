@@ -9,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tools.tts_gui import app as gui_app
-from tools.tts_gui.results import Result, Settings
+from tools.tts_gui.forms import QWEN_VOICE_DESIGN_MODEL
+from tools.tts_gui.results import Result, Settings, QwenVoiceDesignSettings
 from tools.tts_gui.controller import Attempt, Controller
 
 
@@ -30,6 +31,30 @@ def test_root_serves_dashboard_but_not_python_sources(tmp_path: Path, monkeypatc
         state = client.get("/api/state").json()
         assert not state["defaults"]["rvc_enabled"] and state["options"]["rvc_error"]
         assert not state["options"]["rvc_available"]
+        assert state["defaults"]["voice_design"]["model_path"] == QWEN_VOICE_DESIGN_MODEL
+
+
+def test_voice_design_config_has_no_reference_and_accepts_raw_instruction(tmp_path: Path) -> None:
+    config = gui_app._make_config(
+        tmp_path,
+        {
+            "backend": "qwen-voice-design",
+            "model_path": "model/qwen-design",
+            "instruct": "A quiet, elderly woman speaking clearly.",
+            "device": "cuda:0",
+            "max_chars": 420,
+            "pronunciation": {"domain": "invalid rule", "user": "also invalid"},
+        },
+    )
+    assert isinstance(config, QwenVoiceDesignSettings)
+    assert config.instruct == "A quiet, elderly woman speaking clearly."
+    assert config.model_path == tmp_path / QWEN_VOICE_DESIGN_MODEL
+    assert config.max_chars == 420
+
+
+def test_voice_design_api_rejects_empty_instruction(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="инструкцию"):
+        gui_app._make_config(tmp_path, {"backend": "qwen-voice-design", "instruct": "  "})
 
 
 def test_rvc_is_default_only_with_local_artifact_and_cuda(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
