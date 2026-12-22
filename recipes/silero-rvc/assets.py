@@ -12,7 +12,7 @@ from paths import DATA, SHARED
 
 CONTENT = "https://huggingface.co/IAHispano/Applio/resolve/fa013c74c160d5d9964da9b128b0485f3312a105/Resources/embedders/contentvec/"
 ASSETS = {
-    "silero/v5_6_ru.pt": (
+    "silero-tts/v5_6_ru.pt": (
         "https://models.silero.ai/models/tts/ru/v5_6_ru.pt",
         "04cc9b1d08ce38bcaa9d02c488d80d3e6806d17f7eaa7c95982f36a3cbf50b2e",
     ),

@@ -114,7 +114,7 @@ def prepare(smoke=False):
         raise ValueError(f"Split mismatch in {run}; refusing to mix captured data")
     manifest.write_text(encoded)
     teacher = Engine(DATA / "model/rvc", "cuda")
-    with SileroTTS(DATA / "model/silero/v5_6_ru.pt", device="cuda") as tts:
+    with SileroTTS(DATA / "model/silero-tts/v5_6_ru.pt", device="cuda") as tts:
         torch.manual_seed(42)
         ctx = teacher.prepare_context(context_pcm(tts), 24000)
         package = tts._russian.packages[0]

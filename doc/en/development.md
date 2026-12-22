@@ -23,8 +23,8 @@ local-model tests. Exercise Silero against the pinned model artifacts with:
 uv run --extra silero pytest -m model tests/test_silero_model.py
 ```
 
-Before running it, place the pinned files at `../data/model/silero/v5_6_ru.pt`
-and `../data/model/silero/v3_en.pt` (the test suite does not download weights).
+Before running it, place the pinned files at `../data/model/silero-tts/v5_6_ru.pt`
+and `../data/model/silero-tts/v3_en.pt` (the test suite does not download weights).
 See the [consumer guide](index.md) for upstream URLs, hashes and license.
 `just build` builds the wheel and source archive without local source overrides.
 See the [agent guide](../../AGENTS.md).

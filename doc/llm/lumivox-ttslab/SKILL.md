@@ -10,14 +10,14 @@ On Linux with Python 3.13 or 3.14, install the package in the consuming uv proje
 ## Choose the task
 
 - **Incremental text:** [SpeechPipeline](references/pipeline.md) supports bounded input, cancellation and source offsets. `SpeechPipeline.silero()` can optionally use an RVC voice converter; read the RVC guide for the required Russian W640 deployment and constraints. The pipeline is windowed only without RVC.
-- **Complete Russian or mixed Russian/English text:** [Silero](references/silero.md) runs on CPU or CUDA. Each output block is a complete language run.
+- **Complete Russian or mixed Russian/English text:** [Silero](references/silero.md) runs on CPU or CUDA. Each output block is a complete language run. Workspace weights live under `model/silero-tts/`; pass explicit paths.
 - **Complete Russian phrase with a voice reference:** [F5](references/f5.md) returns the whole phrase on CUDA.
 - **Russian text with incremental PCM:** [Qwen3-TTS](references/qwen.md) streams blocks on a BF16-capable NVIDIA GPU.
 - **Silero speech with W640 voice conversion:** install `[silero,normalize,rvc]`, optionally adding `[rvc-index]`, and follow [RVC deployment](references/rvc.md). RVC is only available as a converter in `SpeechPipeline.silero()`; there is no classic RVC, standalone PCM conversion, generic converter, context PCM, windowed RVC or source-audio export. The API is `RVC(root, device="cuda", logger=None)` and `rvc.create(voice_id=None, pitch=0, index_rate=0.0, protect=0.5, precision=Precision.AMP_FP16)`. Deploy the bridge artifact with adjacent `model.sha256`, the selected voice, and Silero weights from a trusted deployment. No teacher models or training artifacts belong in production. The GUI enables RVC by default when installed and has no RVC mode switch.
 - **Russian text preparation:** [NormNorm and pronunciation](references/preparation.md) explain normalization, stress and backend-specific input types. Keep the written original.
 - **Completed PCM:** [write WAV](references/wav.md) without a model or [measure and match loudness](references/loudness.md). Never buffer a live reply for loudness matching.
 - **Checkout-only GUI:** [browser listening](references/gui.md) requires local assets for the chosen engines and preparation stages. It is not part of consumer installation.
-- **Train the Silero → RVC W640 adapter:** follow the maintainer-only [training guide](references/training.md). It covers data handling, training, evaluation and deployment artifact export; none of those training artifacts or teacher models belong in consumer production.
+- **W640 artifacts:** for anonymous v1.0.0 downloads see [RVC deployment](references/rvc.md). Maintainers: [train](references/training.md) or [publish the approved export](references/training.md#publication). Never upload training data, teachers or voices.
 
 ## Integration boundary
 

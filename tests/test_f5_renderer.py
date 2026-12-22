@@ -20,7 +20,7 @@ MODELS = DATA / "model"
 
 def _open(backend: str) -> SpeechPipeline:
     if backend == "silero":
-        return SpeechPipeline.silero(MODELS / "silero/v5_6_ru.pt", english_path=MODELS / "silero/v3_en.pt")
+        return SpeechPipeline.silero(MODELS / "silero-tts/v5_6_ru.pt", english_path=MODELS / "silero-tts/v3_en.pt")
     ref = DATA / "reference/yuliya_gorokhova_v2_short"
     return SpeechPipeline.f5(
         MODELS / "f5/sft_256k/espeech_tts_256k.pt",

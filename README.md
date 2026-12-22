@@ -36,7 +36,7 @@ in a browser at `http://127.0.0.1:8080`. Stop with Ctrl+C. The Russian web UI, l
 are development-only; the library does not play audio. The interface previews the
 selected pronunciation profile, prepared readings and applied corrections locally.
 For a local blind listening session, see the [Qwen Parity A/B test](doc/en/development.md#blind-parity-test).
-The Silero panel enables RVC by default when its local deployment is installed; turn it off for CPU-only synthesis. Silero switches among five Russian and 118 English speakers without reloading weights.
+The GUI looks for `v5_6_ru.pt` and `v3_en.pt` under `../data/model/silero-tts/`. The Silero panel enables RVC by default when its local deployment is installed; turn it off for CPU-only synthesis. Silero switches among five Russian and 118 English speakers without reloading weights.
 The same choices are available per request via `tts.synthesize(text, ru_voice="aidar", en_voice="en_7")`.
 
 [Development](doc/en/development.md) · [Разработка](doc/ru/development.md) · [Agent skill](doc/llm/lumivox-ttslab/SKILL.md) · [Project guide](AGENTS.md)
@@ -71,5 +71,9 @@ pronunciation. This text context is independent of RVC voice conversion.
 Russian Silero without RVC can use `windowed=True` to yield PCM blocks within a segment. RVC requires `windowed=False`; see the deployment guide for its constraints.
 
 Use `[silero,normalize,rvc]` for W640 voice conversion on CUDA; `[rvc-index]` optionally adds FAISS retrieval. Python uses `RVC(root, device="cuda", logger=None)` and `rvc.create(voice_id=None, pitch=0, index_rate=0.0, protect=0.5, precision=Precision.AMP_FP16)`. Conversion is available only through `SpeechPipeline.silero()` with Russian xenia, no English weights and `windowed=False`; English/mixed segments and prepared segments of at least 41 seconds are unsupported. There is no classic RVC, standalone PCM conversion, generic converter support, context PCM or source-audio export. Deploy W640 model and adjacent 64-hex `model.sha256`, the selected voice, and Silero weights from a trusted deployment. No teacher models or training artifacts are needed in production. GUI enables RVC by default when installed and has no mode switch. See the [RVC deployment guide](doc/llm/lumivox-ttslab/references/rvc.md).
+
+Download `model.safetensors` and `model.sha256` from [W640 v1.0.0](https://huggingface.co/LumivoxAI/silero-rvc-bridge/tree/v1.0.0) into `bridge/` without login (CC BY-NC-SA 4.0).
+
+Maintainers: [check or publish the approved W640 release](doc/llm/lumivox-ttslab/references/training.md#publication) separately from training.
 
 License: [Apache-2.0](LICENSE). Model artifacts are licensed separately.

@@ -43,7 +43,7 @@ def test_missing_bridge_never_loads_classic_teachers(tmp_path: Path) -> None:
 @pytest.mark.model
 def test_bridge_without_teachers_and_unsupported_source_controls(tmp_path: Path) -> None:
     root = DATA / "model/rvc"
-    path = DATA / "model/silero/v5_6_ru.pt"
+    path = DATA / "model/silero-tts/v5_6_ru.pt"
     for folder in ("bridge", "voices"):
         (tmp_path / folder).symlink_to((root / folder).resolve(), target_is_directory=True)
     with RVC(tmp_path) as rvc, rvc.create("masha") as voice:

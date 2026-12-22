@@ -33,7 +33,7 @@ def test_context_and_manual_overrides() -> None:
 @pytest.mark.model
 def test_prepared_silero_contrast() -> None:
     accent = RussianAccent(WEIGHTS)
-    with SileroTTS(MODELS / "silero/v5_6_ru.pt", warmup=False) as tts:
+    with SileroTTS(MODELS / "silero-tts/v5_6_ru.pt", warmup=False) as tts:
         castle = accent.prepare("Вот з+амок.")
         lock = accent.prepare("Вот зам+ок.")
         assert castle.marked != lock.marked

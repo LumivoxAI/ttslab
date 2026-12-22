@@ -168,8 +168,8 @@ def _make_config(root: Path, raw: Any) -> Config:
             raise ValueError("Выберите точность вычислений RVC") from None
         return settings(
             root,
-            _string_setting(raw, "ru_path", "model/silero/v5_6_ru.pt"),
-            _string_setting(raw, "english_path", "model/silero/v3_en.pt"),
+            _string_setting(raw, "ru_path", "model/silero-tts/v5_6_ru.pt"),
+            _string_setting(raw, "english_path", "model/silero-tts/v3_en.pt"),
             _string_setting(raw, "device", "cuda"),
             raw.get("warmup", True),
             raw.get("max_chars", 600),
@@ -363,8 +363,8 @@ def create_app(data: Path) -> FastAPI:
             return current
         defaults = _config(
             Settings(
-                root / "model/silero/v5_6_ru.pt",
-                root / "model/silero/v3_en.pt",
+                root / "model/silero-tts/v5_6_ru.pt",
+                root / "model/silero-tts/v3_en.pt",
                 device=next((item["id"] for item in devices if item["id"] != "cpu"), "cpu") if rvc_available else "cpu",
                 rvc_voice=default_rvc.id if rvc_available and default_rvc is not None else None,
             )

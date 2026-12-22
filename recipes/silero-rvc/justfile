@@ -24,6 +24,10 @@ listen port='18774':
 export:
     .venv/bin/python export.py
 
+[positional-arguments]
+publish version *args:
+    HF_HUB_OFFLINE=0 uv run --no-project --with huggingface-hub==1.33.0 python publish.py "$@"
+
 smoke:
     .venv/bin/python -m unittest test_align
     .venv/bin/python prepare.py --smoke

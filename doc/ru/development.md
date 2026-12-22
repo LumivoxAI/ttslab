@@ -25,7 +25,7 @@ uv run --extra silero pytest -m model tests/test_silero_model.py
 ```
 
 Перед запуском положите закреплённые файлы в
-`../data/model/silero/v5_6_ru.pt` и `../data/model/silero/v3_en.pt` (набор тестов не
+`../data/model/silero-tts/v5_6_ru.pt` и `../data/model/silero-tts/v3_en.pt` (набор тестов не
 скачивает веса). URL, хеши и лицензию см. в
 [руководстве пользователя](index.md). `just build` собирает wheel и архив
 исходников без локальных подмен. См. [БЗ](../../AGENTS.md).

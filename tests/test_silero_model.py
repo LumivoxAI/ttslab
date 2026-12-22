@@ -7,7 +7,7 @@ import pytest
 from lumivox_ttslab import Audio, BusyError, SpeechPipeline
 from lumivox_ttslab.silero import SileroTTS
 
-DATA = Path(__file__).resolve().parents[2] / "data" / "model" / "silero"
+DATA = Path(__file__).resolve().parents[2] / "data" / "model" / "silero-tts"
 RU_MODEL = DATA / "v5_6_ru.pt"
 EN_MODEL = DATA / "v3_en.pt"
 pytestmark = pytest.mark.model

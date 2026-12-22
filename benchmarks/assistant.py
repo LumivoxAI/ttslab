@@ -124,7 +124,7 @@ def main() -> None:
     torch.manual_seed(0)
     device = args.device
     gpu = device != "cpu"
-    root = args.data / "model" / "silero"
+    root = args.data / "model" / "silero-tts"
     english = root / "v3_en.pt"
     if not english.is_file():
         parser.error("benchmark requires v3_en.pt as well as v5_6_ru.pt")

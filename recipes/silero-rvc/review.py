@@ -86,7 +86,7 @@ def evaluate(run, checkpoint, out):
     engine = Engine(out, "cuda")
     models = DATA / "model"
     teacher = Teacher(models / "rvc", "cuda")
-    with SileroTTS(models / "silero/v5_6_ru.pt", device="cuda") as tts:
+    with SileroTTS(models / "silero-tts/v5_6_ru.pt", device="cuda") as tts:
         torch.manual_seed(42)
         context = teacher.prepare_context(context_pcm(tts), 24000)
         modules = tts._russian.packages[0].models

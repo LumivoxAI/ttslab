@@ -1,6 +1,6 @@
 # Synthesize with local Silero weights
 
-Install `uv add '/path/to/ttslab[silero]'`. Set `SILERO_RU` and `SILERO_EN` to local model paths. Russian is required;
+Install `uv add '/path/to/ttslab[silero]'`. Set `SILERO_RU` and `SILERO_EN` to local model paths (in the workspace: `$DATA_ROOT/model/silero-tts/v5_6_ru.pt` and `$DATA_ROOT/model/silero-tts/v3_en.pt`). Russian is required;
 English loads at construction when available. Each file is checked before
 loading; a SHA-256 mismatch raises `ValueError`:
 
