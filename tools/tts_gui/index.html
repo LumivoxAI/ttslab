@@ -57,6 +57,7 @@
               <option>Qwen</option>
               <option>Qwen VoiceDesign</option>
               <option>F5</option>
+              <option>Fish Speech 1.5</option>
             </select>
             <div class="form-grid">
               <label class="check">
@@ -188,6 +189,21 @@
             <p id="vd-selected" class="muted" aria-live="polite"></p>
             <label>Инструкция (редактируемая)<textarea id="vd-instruct" rows="3"></textarea></label>
             <p class="muted">Инструкция задаёт голос и манеру речи; текст остаётся русским. Значения — подсказки, не гарантированные регуляторы.</p>
+          </section>
+          <section class="card" id="fish" hidden>
+            <h2>Fish Speech 1.5</h2>
+            <div class="form-grid">
+              <label>Устройство<select id="fish-device"><option value="cuda">CUDA</option></select></label>
+              <label>Лимит знаков<input id="fish-limit" type="number" min="1" max="600"></label>
+              <label>Seed<input id="fish-seed" type="number" min="0" max="4294967295" step="1"></label>
+              <button id="fish-random-seed" class="quiet">Случайный seed</button>
+              <label class="check"><input id="fish-auto-seed" type="checkbox"> Авто</label>
+              <label>Температура<input id="fish-temperature" type="number" min="0" max="2" step="any"></label>
+              <label>Top-p<input id="fish-top-p" type="number" min="0" max="1" step="any"></label>
+              <label>Штраф повторов<input id="fish-repetition" type="number" min="0" max="2" step="any"></label>
+            </div>
+            <button id="reset-fish" class="quiet">Сбросить параметры</button>
+            <p class="muted">Текст передаётся без внешней подготовки. CUDA · BF16 · моно S16LE · 44,1 кГц · полный клип. Seed не гарантирует идентичность голоса; модель может петь.</p>
           </section>
           <section class="card"
             id="qwen">

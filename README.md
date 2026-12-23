@@ -5,9 +5,7 @@
 TTSlab (`lumivox-ttslab`) is an embeddable Python text-to-speech library. It provides optional local-inference backends for Silero, Qwen3-TTS and F5-TTS
 and writes generated mono PCM to WAV. Model weights are not bundled or downloaded
 automatically. Silero supports CPU and CUDA; Qwen and F5 require CUDA. Use a
-context manager to release model resources. The listening tool compares all
-three backends and can compare whole-clip Silero with the real speech pipeline;
-see [development](doc/en/development.md#listening-tool).
+context manager to release model resources. The listening tool compares its supported local backends and can compare whole-clip Silero with the real speech pipeline; experimental Fish Speech 1.5 is also available for manual local noncommercial listening after explicit setup. See [development](doc/en/development.md#listening-tool).
 
 The optional `[normalize]` extra adds [Russian text normalization](doc/en/index.md#normalize-russian-text)
 before pronunciation. Its [NormNorm 0.2.1](https://github.com/usunrise88/NormNorm)
@@ -31,8 +29,8 @@ just sync
 uv run python -c 'from lumivox_ttslab import write_wav; write_wav("silence.wav", bytes(9600), sample_rate=48000)'
 ```
 
-Run `just gui` to [compare Silero, CUDA Qwen and CUDA F5](doc/en/development.md#listening-tool)
-in a browser. Open the URL printed at startup (default `http://127.0.0.1:8080`). Stop with Ctrl+C. The Russian web UI, local server and TOML writer
+Run `just gui` to [compare the local speech engines](doc/en/development.md#listening-tool)
+in a browser. For experimental Fish Speech 1.5, first run `just fish-setup` (or `just fish-setup --data /path/to/data`), then start `just gui` as usual. Open the URL printed at startup (default `http://127.0.0.1:8080`). Stop with Ctrl+C. Fish is checkout-only, local and noncommercial; it is not a consumer backend. The Russian web UI, local server and TOML writer
 are development-only; the library does not play audio. The interface previews the
 selected pronunciation profile, prepared readings and applied corrections locally.
 For a local blind listening session, see the [Qwen Parity A/B test](doc/en/development.md#blind-parity-test).

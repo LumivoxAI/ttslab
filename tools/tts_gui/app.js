@@ -35,6 +35,7 @@
       user: "",
     },
     "Qwen VoiceDesign": { normalize_text: false, stress: "auto", rules: false, domain: "", user: "" },
+    "Fish Speech 1.5": { normalize_text: false, stress: "auto", rules: false, domain: "", user: "" },
     F5: {
       normalize_text: true,
       stress: "ruaccent",
@@ -105,7 +106,8 @@
   };
   const chosen = (id) => $(id).value;
   function settings(preview = false) {
-    const backend = chosen("backend").toLowerCase(),
+    const selectedBackend = chosen("backend"),
+      backend = selectedBackend === "Fish Speech 1.5" ? "fish" : selectedBackend.toLowerCase(),
       common = {
         normalize_text: bool("normalize"),
         pronunciation: {
@@ -138,6 +140,9 @@
         ...common,
       };
     }
+    if (backend === "fish") {
+      return { backend, device: chosen("fish-device"), max_chars: num("fish-limit") };
+    }
     if (backend === "qwen voicedesign") {
       return { backend: "qwen-voice-design", instruct: $("vd-instruct").value.trim(), max_chars: num("vd-limit") };
     }
@@ -168,6 +173,14 @@
         seed: num("f5-seed"),
         speed: num("f5-speed"),
         steps: num("f5-steps"),
+      };
+    }
+    if (chosen("backend") === "Fish Speech 1.5") {
+      return {
+        seed: bool("fish-auto-seed") ? crypto.getRandomValues(new Uint32Array(1))[0] : num("fish-seed"),
+        temperature: num("fish-temperature"),
+        top_p: num("fish-top-p"),
+        repetition_penalty: num("fish-repetition"),
       };
     }
     if (chosen("backend") === "Qwen VoiceDesign") {
@@ -249,7 +262,7 @@
     );
     $("f5-device").disabled = !gpuDevices.length;
     fillSelect("q-reference", options.references || [], q.reference);
-    const vd = d.voice_design || {};
+    const vd = d.voice_design || {}, fish = d.fish || {};
     $("rvc-error").textContent = options.rvc_error ? `Проверьте каталог RVC: ${options.rvc_error}` : "";
     const vals = {
       "ru-path": d.ru_path,
@@ -278,6 +291,13 @@
       "q-limit": q.max_chars ?? 600,
       "q-warm": q.warmup ?? true,
       "vd-model": vd.model_path,
+      "fish-device": fish.device ?? "cuda",
+      "fish-limit": fish.max_chars ?? 600,
+      "fish-seed": fish.seed ?? 42,
+      "fish-auto-seed": false,
+      "fish-temperature": fish.temperature ?? .6,
+      "fish-top-p": fish.top_p ?? .9,
+      "fish-repetition": fish.repetition_penalty ?? 1.2,
       "vd-limit": vd.max_chars ?? 600,
       "vd-auto-seed": false,
       "vd-seed": qg.seed ?? 42, "vd-temperature": qg.temperature ?? .7,
@@ -286,7 +306,7 @@
     };
     for (const [id, v] of Object.entries(vals)) assign(id, v);
     if (d.backend) {
-      assign("backend", d.backend === "qwen-voice-design" ? "Qwen VoiceDesign" : d.backend[0].toUpperCase() + d.backend.slice(1));
+      assign("backend", d.backend === "qwen-voice-design" ? "Qwen VoiceDesign" : d.backend === "fish" ? "Fish Speech 1.5" : d.backend[0].toUpperCase() + d.backend.slice(1));
     }
     if (d.stress) assign("stress", d.stress);
     $("text").value = Object.values(options.phrases || {})[0] || "";
@@ -297,14 +317,15 @@
     renderState(data);
   }
   function updateCount() {
-    const max = chosen("backend") === "Qwen VoiceDesign" ? num("vd-limit") : chosen("backend") === "Qwen"
+    const max = chosen("backend") === "Qwen VoiceDesign" ? num("vd-limit") : chosen("backend") === "Fish Speech 1.5" ? num("fish-limit") : chosen("backend") === "Qwen"
       ? num("q-limit")
       : chosen("backend") === "F5"
       ? num("f5-limit")
       : num("limit");
     const n = $("text").value.trim().length;
     $("counter").textContent = `${n} / ${max || "—"} знаков без крайних пробелов · ${
-      chosen("backend") === "F5" ? "до 30 с вместе с референсом"
+      chosen("backend") === "Fish Speech 1.5" ? "полный клип · CUDA BF16 · 44,1 кГц"
+        : chosen("backend") === "F5" ? "до 30 с вместе с референсом"
         :       chosen("backend") === "Silero" && bool("rvc-enabled")
         ? "только русский текст · CUDA · Xenia" : "до 60 с аудио"
     }`;
@@ -312,15 +333,15 @@
   }
   function updateBackend() {
     const b = chosen("backend");
-    for (const id of ["silero", "f5", "qwen", "voice-design"]) {
-      $(id).hidden = (id === "voice-design" ? b !== "Qwen VoiceDesign" : id.toLowerCase() !== b.toLowerCase());
+    for (const id of ["silero", "f5", "qwen", "voice-design", "fish"]) {
+      $(id).hidden = id === "voice-design" ? b !== "Qwen VoiceDesign" : id === "fish" ? b !== "Fish Speech 1.5" : id.toLowerCase() !== b.toLowerCase();
     }
-    $("stress").disabled = b === "Qwen" || b === "Qwen VoiceDesign";
-    $("pronunciation").disabled = b === "Qwen" || b === "Qwen VoiceDesign";
-    $("domain-rules").disabled = b === "Qwen" || b === "Qwen VoiceDesign";
-    $("user-rules").disabled = b === "Qwen" || b === "Qwen VoiceDesign";
+    const raw = b === "Qwen VoiceDesign" || b === "Fish Speech 1.5";
+    for (const id of ["stress", "pronunciation", "domain-rules", "user-rules"]) {
+      $(id).disabled = raw || b === "Qwen";
+    }
     const rvc = b === "Silero" && bool("rvc-enabled");
-    $("normalize").disabled = b === "Qwen VoiceDesign";
+    $("normalize").disabled = raw;
     $("rvc-enabled").disabled = !options.rvc_available;
     $("rvc-voice").disabled = !rvc;
     $("rvc-precision").disabled = !rvc;
@@ -344,7 +365,8 @@
       : "RVC включится только при наличии CUDA, модели RVC и bridge-артефакта.";
     $("seed").disabled = $("random-seed").disabled = bool("auto-seed");
     $("warm").disabled = false;
-    $("preview").disabled = b === "Qwen VoiceDesign";
+    $("preview").disabled = b === "Qwen VoiceDesign" || b === "Fish Speech 1.5";
+    $("fish-seed").disabled = $("fish-random-seed").disabled = bool("fish-auto-seed");
     $("vd-seed").disabled = $("vd-random-seed").disabled = bool("vd-auto-seed");
   }
   function savePrep() {
@@ -439,6 +461,8 @@
   $("vd-instruct").addEventListener("input", () => { $("vd-selected").textContent = "Инструкция отредактирована вручную"; changed(); });
   $("vd-auto-seed").addEventListener("input", () => { $("vd-seed").disabled = $("vd-random-seed").disabled = bool("vd-auto-seed"); changed(); });
   $("vd-random-seed").onclick = () => { $("vd-seed").value = String(crypto.getRandomValues(new Uint32Array(1))[0]); changed(); };
+  $("fish-auto-seed").addEventListener("input", () => { $("fish-seed").disabled = $("fish-random-seed").disabled = bool("fish-auto-seed"); changed(); });
+  $("fish-random-seed").onclick = () => { $("fish-seed").value = String(crypto.getRandomValues(new Uint32Array(1))[0]); changed(); };
   const voiceFields = ["age", "gender", "pitch", "timbre", "pace", "projection", "mood", "articulation"];
   function composeVoice(random = false) {
     const values = {};
@@ -570,6 +594,14 @@
     assign("vd-do-sample", q.do_sample ?? true);
     changed();
   };
+  $("reset-fish").onclick = () => {
+    const f = defaults.fish || {};
+    assign("fish-device", f.device ?? "cuda"); assign("fish-limit", f.max_chars ?? 600);
+    assign("fish-seed", f.seed ?? 42); assign("fish-auto-seed", false);
+    assign("fish-temperature", f.temperature ?? .6); assign("fish-top-p", f.top_p ?? .9);
+    assign("fish-repetition", f.repetition_penalty ?? 1.2);
+    updateBackend(); changed();
+  };
   $("reset-qwen").onclick = () => {
     const q = defaults.qwen_generation || {};
     for (
@@ -595,7 +627,7 @@
           : (value || []).map((x) => `${x.regex ? "re:" : ""}${x.pattern} => ${x.replacement}`).join("\n");
     assign(
       "backend",
-      c.backend === "silero" ? "Silero" : c.backend === "f5" ? "F5" : c.backend === "qwen-voice-design" ? "Qwen VoiceDesign" : "Qwen",
+      c.backend === "silero" ? "Silero" : c.backend === "f5" ? "F5" : c.backend === "qwen-voice-design" ? "Qwen VoiceDesign" : c.backend === "fish" ? "Fish Speech 1.5" : "Qwen",
     );
     assign("normalize", c.normalize_text);
     assign("stress", p.stress);
@@ -631,7 +663,10 @@
         "vd-limit": c.max_chars,
         "vd-instruct": c.instruct,
       })
-    ) assign(id, v);
+    ) {
+      if (c.backend !== "fish") assign(id, v);
+    }
+    if (c.backend === "fish") assign("fish-limit", c.max_chars);
     if (c.backend === "f5" && g) {
       assign("f5-seed", g.seed);
       assign("f5-speed", g.speed);
@@ -642,6 +677,11 @@
       assign("vd-temperature", g.temperature); assign("vd-top-k", g.top_k);
       assign("vd-top-p", g.top_p); assign("vd-do-sample", g.do_sample);
       assign("vd-repetition", g.repetition_penalty);
+    }
+    if (c.backend === "fish" && g) {
+      assign("fish-seed", g.seed); assign("fish-auto-seed", false);
+      assign("fish-temperature", g.temperature); assign("fish-top-p", g.top_p);
+      assign("fish-repetition", g.repetition_penalty);
     }
     if (c.backend === "qwen" && g) {
       assign("seed", g.seed);
@@ -666,7 +706,9 @@
     const config = clip.settings || {};
     const generation = clip.generation || {};
     const backend = config.backend;
-    const voice = backend === "qwen-voice-design"
+    const voice = backend === "fish"
+      ? `${config.device} · BF16 · T ${generation.temperature} · top-p ${generation.top_p} · штраф ${generation.repetition_penalty}`
+      : backend === "qwen-voice-design"
       ? `${config.instruct || ""}`
       : backend === "qwen"
       ? `${config.reference || ""} · блок ${config.chunk_size ?? config.frames ?? ""} · ${
@@ -690,9 +732,11 @@
     const summary = document.createElement("div");
     summary.className = "clip-meta";
     const level = clip.lufs == null ? "LUFS недоступны" : `${seconds(clip.lufs, 2)} LUFS`;
-    summary.textContent = `${backend || ""} · ${voice} · ${backend === "qwen-voice-design" ? `seed ${generation.seed ?? "—"} · ` : ""}ударения: ${predictor} · правила: ${
-      config.pronunciation?.rules ? "вкл." : "выкл."
-    } · первый PCM ${seconds(clip.first_pcm_s, 3)} с · ${seconds(clip.duration_s, 2)} с · ${
+    const preparation = ["qwen-voice-design", "fish"].includes(backend)
+      ? `seed ${generation.seed ?? "—"}`
+      : `ударения: ${predictor} · правила: ${config.pronunciation?.rules ? "вкл." : "выкл."}`;
+    const label = backend === "fish" ? "Fish Speech 1.5" : backend;
+    summary.textContent = `${label} · ${voice} · ${preparation} · первый PCM ${seconds(clip.first_pcm_s, 3)} с · ${seconds(clip.duration_s, 2)} с · ${
       clip.sample_rate || "—"
     } Гц · ${level} · синтез ${seconds(clip.synthesis_s, 3)} с · RTF ${seconds(clip.rtf, 3)}${
       clip.setup_s == null ? "" : ` · подготовка ${seconds(clip.setup_s, 2)} с`

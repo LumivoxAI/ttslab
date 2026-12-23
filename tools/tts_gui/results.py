@@ -8,7 +8,7 @@ import uuid
 import tempfile
 from typing import Any
 from pathlib import Path
-from dataclasses import field, dataclass
+from dataclasses import field, asdict, dataclass
 from importlib.metadata import version
 
 import tomli_w
@@ -25,6 +25,8 @@ from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.rvc import Precision
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
+
+from .fish import MAX_TOKENS, FishGeneration
 
 _VERSION = version("lumivox-ttslab")
 
@@ -169,7 +171,23 @@ class F5Settings:
             raise ValueError("Лимит F5 — от 1 до 600 символов")
 
 
-type Config = Settings | QwenSettings | QwenVoiceDesignSettings | F5Settings
+@dataclass(frozen=True, slots=True)
+class FishSettings:
+    model_path: Path
+    device: str = "cuda"
+    max_chars: int = 600
+    normalize_text = False
+    backend = "fish"
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"cuda(?::[0-9]+)?", self.device):
+            raise ValueError("Устройство Fish Speech: cuda или cuda:N")
+        if type(self.max_chars) is not int or not 1 <= self.max_chars <= 600:
+            raise ValueError("Лимит Fish Speech — от 1 до 600 знаков")
+
+
+type Config = Settings | QwenSettings | QwenVoiceDesignSettings | F5Settings | FishSettings
+type Generation = QwenGeneration | F5Generation | FishGeneration
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,7 +204,7 @@ class Result:
     english_loaded: bool
     warnings: tuple[str, ...] = ()
     stem: str = field(default_factory=lambda: f"tts-{time.time_ns()}-{uuid.uuid4().hex[:8]}")
-    generation: QwenGeneration | F5Generation | None = None
+    generation: Generation | None = None
     normalized_text: str | None = None
     reading: Reading | None = field(default=None, repr=False)
     segment_readings: tuple[Reading | None, ...] = field(default=(), repr=False)
@@ -232,7 +250,7 @@ def metadata(result: Result) -> bytes:
     config = result.settings
     preparation = (
         {"normalize": False, "external_preparation": False}
-        if isinstance(config, QwenVoiceDesignSettings)
+        if isinstance(config, (QwenVoiceDesignSettings, FishSettings))
         else {
             "normalize": config.normalize_text,
             "stress": config.pronunciation.stress,
@@ -262,7 +280,12 @@ def metadata(result: Result) -> bytes:
             "max_chars": result.settings.max_chars,
         },
     }
-    if isinstance(config, QwenVoiceDesignSettings):
+    if isinstance(config, FishSettings):
+        document["model"] = {"name": "Fish Speech 1.5", "model_path": str(config.model_path), "reference_free": True}
+        document["settings"]["max_new_tokens"] = MAX_TOKENS
+        if isinstance(result.generation, FishGeneration):
+            document["generation"] = asdict(result.generation)
+    elif isinstance(config, QwenVoiceDesignSettings):
         document["model"] = {"model_path": str(config.model_path), "language": "Russian"}
         document["settings"].update(model_path=str(config.model_path), instruct=config.instruct)
         if isinstance(result.generation, QwenGeneration):
@@ -333,7 +356,7 @@ def metadata(result: Result) -> bytes:
             document["model"].update(en="v3_en.pt", en_voice=config.en_voice)
         else:
             document["settings"]["requested_en_voice"] = config.en_voice
-    if not isinstance(config, QwenVoiceDesignSettings):
+    if not isinstance(config, (QwenVoiceDesignSettings, FishSettings)):
         document["settings"]["pronunciation"] = {
             "stress": config.pronunciation.stress,
             "rules": config.pronunciation.rules,

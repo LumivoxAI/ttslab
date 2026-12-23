@@ -1,6 +1,6 @@
 ---
 name: lumivox-ttslab
-description: Use lumivox-ttslab from Python for local Silero synthesis, Russian Silero → RVC synthesis and W640 adapter training, text preparation, Qwen3-TTS or F5-TTS synthesis, completed-PCM loudness, WAV writing, or the checkout-only listening GUI. Not for speech recognition or device playback.
+description: Use lumivox-ttslab from Python for local Silero synthesis, Russian Silero → RVC synthesis and W640 adapter training, text preparation, Qwen3-TTS or F5-TTS synthesis, completed-PCM loudness, WAV writing, or the checkout-only listening GUI including Fish Speech 1.5 speech vs singing review for wake-word prompts. Not for speech recognition or device playback.
 ---
 
 # TTSlab
@@ -18,6 +18,7 @@ On Linux with Python 3.13 or 3.14, install the package in the consuming uv proje
 - **Russian text preparation:** [NormNorm and pronunciation](references/preparation.md) explain normalization, stress and backend-specific input types. Keep the written original.
 - **Completed PCM:** [write WAV](references/wav.md) without a model or [measure and match loudness](references/loudness.md). Never buffer a live reply for loudness matching.
 - **Checkout-only GUI:** run `just gui` and open the printed URL. [Browser listening](references/gui.md) requires local assets for the chosen engines and preparation stages. It is not part of consumer installation.
+- **Spoken wake-word examples without singing:** use the [Fish Speech 1.5 setup and listening protocol](references/gui.md#fish-speech-15) for local noncommercial pilot clips. For Russian calls, try `Сирена. Включи свет.` first if a pause is acceptable. For connected speech, retain the direct call and compare a `, пожалуйста` ending. Screen each by ear; changing sampling profiles alone did not reliably prevent singing. Keep unusual spoken prosody distinct from singing. This experimental GUI mode is not a public API or permission to build a training corpus.
 - **W640 artifacts:** for anonymous v1.0.0 downloads see [RVC deployment](references/rvc.md). Maintainers: [train](references/training.md) or [publish the approved export](references/training.md#publication). Never upload training data, teachers or voices.
 
 ## Design Russian speech with Qwen VoiceDesign

@@ -38,7 +38,11 @@ typecheck:
 test:
     uv run pytest
 
-# Compare local Silero, F5 and Qwen recordings in a browser.
+# Install Fish Speech 1.5 for local noncommercial listening only.
+fish-setup *args:
+    uv run --no-sync python -m tools.tts_gui.fish_setup {{args}}
+
+# Compare local Silero, F5, Qwen and Fish recordings in a browser.
 [continue]
 @gui *args:
     # The Lumivox workspace suppresses the standalone CPU ONNX package.

@@ -20,7 +20,17 @@ from lumivox_ttslab.silero import SileroTTS
 from lumivox_ttslab.normalization import NormalizedText, RussianNormalizer
 from lumivox_ttslab.pronunciation import Pronunciation
 
-from .results import Config, Result, Settings, F5Settings, QwenSettings, QwenVoiceDesignSettings
+from .fish import FishError, FishSpeech, FishGeneration
+from .results import (
+    Config,
+    Result,
+    Settings,
+    F5Settings,
+    Generation,
+    FishSettings,
+    QwenSettings,
+    QwenVoiceDesignSettings,
+)
 
 Action = Literal["load", "generate", "unload", "all"]
 Slot = Literal["A", "B"]
@@ -75,7 +85,7 @@ class Attempt:
     action: Action
     settings: Config
     text: str = ""
-    generation: QwenGeneration | F5Generation | None = None
+    generation: Generation | None = None
     _cancelled: threading.Event = field(default_factory=threading.Event, compare=False, repr=False)
 
 
@@ -94,7 +104,7 @@ class Snapshot:
 @dataclass(slots=True)
 class _Instance:
     settings: Config
-    model: SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | _Pipeline
+    model: SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | FishSpeech | _Pipeline
     english_loaded: bool
     warnings: tuple[str, ...]
 
@@ -102,11 +112,14 @@ class _Instance:
         self,
         text: str | Reading,
         config: Config,
-        generation: QwenGeneration | F5Generation | None = None,
+        generation: Generation | None = None,
         cancel: threading.Event | None = None,
         reference_text: str | Reading = "",
     ) -> Generator[bytes]:
-        if isinstance(self.model, QwenVoiceDesignTTS):
+        if isinstance(self.model, FishSpeech):
+            assert isinstance(text, str) and isinstance(generation, FishGeneration)
+            yield self.model.synthesize(text, generation)
+        elif isinstance(self.model, QwenVoiceDesignTTS):
             assert isinstance(config, QwenVoiceDesignSettings) and isinstance(text, str)
             yield from self.model.synthesize(
                 text,
@@ -164,7 +177,7 @@ class Controller:
         action: Action,
         settings: Config,
         text: str = "",
-        generation: QwenGeneration | F5Generation | None = None,
+        generation: Generation | None = None,
     ) -> Attempt:
         if action not in ("load", "generate", "unload", "all"):
             raise ValueError("Неизвестное действие")
@@ -178,6 +191,8 @@ class Controller:
                 raise RuntimeError("Контроллер завершил работу")
             if self._active is not None:
                 raise RuntimeError("Другое действие уже выполняется")
+            if action == "generate" and isinstance(settings, FishSettings) and generation is None:
+                generation = FishGeneration()
             if action == "generate" and isinstance(settings, F5Settings) and generation is None:
                 generation = F5Generation()
             attempt = Attempt(owner, action, settings, text, generation)
@@ -204,7 +219,7 @@ class Controller:
                 config = attempt.settings
                 target = (
                     attempt.text
-                    if isinstance(config, QwenVoiceDesignSettings)
+                    if isinstance(config, (QwenVoiceDesignSettings, FishSettings))
                     else self._normalize(attempt.text, config.normalize_text)
                 )
                 normalized = target.normalized if isinstance(target, NormalizedText) else target
@@ -212,7 +227,7 @@ class Controller:
                 instance, setup_s = self._get_instance(config, attempt)
                 reading = (
                     None
-                    if isinstance(instance.model, (_Pipeline, QwenVoiceDesignTTS))
+                    if isinstance(instance.model, (_Pipeline, QwenVoiceDesignTTS, FishSpeech))
                     else instance.model.prepare(target)
                 )
                 effective = reading.text if reading is not None else normalized
@@ -237,7 +252,7 @@ class Controller:
                 if isinstance(instance.model, _Pipeline):
                     blocks = self._pipeline_blocks(instance.model, attempt, segments, segment_readings)
                 else:
-                    if isinstance(instance.model, QwenVoiceDesignTTS):
+                    if isinstance(instance.model, (QwenVoiceDesignTTS, FishSpeech)):
                         blocks = instance.blocks(attempt.text, config, attempt.generation)
                     else:
                         assert reading is not None
@@ -285,6 +300,8 @@ class Controller:
             else:
                 self._unload_all()
         except Exception as exc:
+            if isinstance(attempt.settings, FishSettings) and isinstance(exc, (EOFError, OSError, MemoryError)):
+                self._unload(attempt.settings)
             if not attempt._cancelled.is_set():
                 with self._lock:
                     self._error = self._safe_error(attempt, exc)
@@ -473,10 +490,10 @@ class Controller:
         english_loaded = False
         warnings: tuple[str, ...] = ()
         load = settings
-        if isinstance(settings, (QwenSettings, QwenVoiceDesignSettings, F5Settings)):
-            # Qwen and F5 are mutually exclusive VRAM residents.
+        if not isinstance(settings, Settings):
+            # Keep one non-Silero engine resident at a time.
             for previous in self.snapshot().loaded:
-                if isinstance(previous, (QwenSettings, QwenVoiceDesignSettings, F5Settings)):
+                if not isinstance(previous, Settings):
                     self._unload(previous)
         else:
             english_loaded = settings.english_path is not None and settings.english_path.is_file()
@@ -527,6 +544,8 @@ class Controller:
             if not torch.cuda.is_available():
                 raise _SetupError("CUDA недоступна. Проверьте драйвер NVIDIA или выберите Silero на CPU.")
             device = f"cuda:{torch.cuda.current_device()}"
+        if isinstance(settings, FishSettings):
+            return replace(settings, device=device, max_chars=600)
         if isinstance(settings, (QwenSettings, QwenVoiceDesignSettings, F5Settings)):
             return replace(settings, device=device, normalize_text=False)
         return replace(
@@ -544,7 +563,9 @@ class Controller:
             return _VoiceDesignKey(settings.model_path, settings.device)
         return settings
 
-    def _construct(self, settings: Config) -> SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | _Pipeline:
+    def _construct(self, settings: Config) -> SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | FishSpeech | _Pipeline:
+        if isinstance(settings, FishSettings):
+            return FishSpeech(settings.model_path, settings.device)
         if isinstance(settings, QwenSettings):
             return QwenTTS(
                 settings.model_path,
@@ -670,8 +691,10 @@ class Controller:
     def _safe_error(cls, attempt: Attempt, exc: Exception) -> str:
         if cls._memory_pressure(exc):
             return "Недостаточно памяти для загрузки модели"
-        if isinstance(exc, _SetupError):
+        if isinstance(exc, (_SetupError, FishError)):
             return str(exc)
+        if isinstance(attempt.settings, FishSettings) and isinstance(exc, (EOFError, OSError)):
+            return "Fish Speech недоступен. Проверьте CUDA, локальные файлы и установку: just fish-setup"
         if isinstance(attempt.settings, Settings) and attempt.settings.rvc_voice is not None:
             if isinstance(exc, ImportError):
                 return "Для RVC проверьте установку CUDA-зависимостей и локальные файлы модели."

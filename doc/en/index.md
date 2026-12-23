@@ -4,7 +4,7 @@
 
 Install TTSlab into the consuming uv project from your trusted package or deployment source; inference extras are selected in the project environment. Runtime model files are supplied separately from a trusted deployment, never from this documentation or an automatic download. Consumer RVC setup needs no repository checkout.
 
-For interactive A/B listening from the checkout, use the [local comparison tool](development.md#listening-tool).
+For interactive A/B listening from the checkout, use the [local comparison tool](development.md#listening-tool). Experimental Fish Speech 1.5 is available there only for manual local noncommercial listening after explicit `just fish-setup`; it is not a consumer or public API backend.
 
 ## Write a PCM WAV
 

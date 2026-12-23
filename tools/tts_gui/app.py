@@ -24,6 +24,7 @@ from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 from lumivox_ttslab.pronunciation import Stress
 
+from .fish import FishGeneration
 from .forms import (
     QWEN_MODEL,
     DEFAULT_REFERENCE,
@@ -41,6 +42,8 @@ from .results import (
     Result,
     Settings,
     F5Settings,
+    Generation,
+    FishSettings,
     QwenSettings,
     QwenVoiceDesignSettings,
     wav,
@@ -99,6 +102,8 @@ def _config(config: Config) -> dict[str, Any]:
             "normalize_text": config.normalize_text,
             "pronunciation": _profile(config),
         }
+    if isinstance(config, FishSettings):
+        return {"backend": config.backend, "device": config.device, "max_chars": config.max_chars}
     if isinstance(config, QwenVoiceDesignSettings):
         return {
             "backend": "qwen-voice-design",
@@ -161,6 +166,12 @@ def _make_config(root: Path, raw: Any) -> Config:
     backend = raw.get("backend", "silero")
     if not isinstance(backend, str):
         raise ValueError("Неизвестный движок синтеза")
+    if backend == "fish":
+        return FishSettings(
+            root / "model/fish-speech/fish-speech-1.5",
+            device=_string_setting(raw, "device", "cuda"),
+            max_chars=raw.get("max_chars", 600),
+        )
     if backend == "qwen-voice-design":
         max_chars = raw.get("max_chars", 600)
         if isinstance(max_chars, bool) or not isinstance(max_chars, int):
@@ -415,6 +426,7 @@ def create_app(data: Path) -> FastAPI:
                     "max_chars": 600,
                 },
                 "qwen_generation": asdict(QwenGeneration()),
+                "fish": {"device": "cuda", "max_chars": 600, **asdict(FishGeneration())},
                 "voice_design": {
                     "model_path": QWEN_VOICE_DESIGN_MODEL,
                     "max_chars": 600,
@@ -451,7 +463,7 @@ def create_app(data: Path) -> FastAPI:
             raise HTTPException(422, "Текст должен быть строкой")
         try:
             config = _make_config(root, raw.get("settings"))
-            if isinstance(config, QwenVoiceDesignSettings):
+            if isinstance(config, (QwenVoiceDesignSettings, FishSettings)):
                 return {"text": text, "normalized": None, "prepared": text, "corrections": []}
             prepared, reading = await asyncio.to_thread(
                 controller().prepare,
@@ -584,11 +596,13 @@ def create_app(data: Path) -> FastAPI:
     return api
 
 
-def _generation(raw: Any, config: Config) -> F5Generation | QwenGeneration | None:
+def _generation(raw: Any, config: Config) -> Generation | None:
     if raw is None:
         return None
     if not isinstance(raw, dict):
         raise ValueError("Проверьте параметры генерации")
+    if isinstance(config, FishSettings):
+        return FishGeneration(**raw)
     if isinstance(config, F5Settings):
         return F5Generation(**raw)
     if isinstance(config, (QwenSettings, QwenVoiceDesignSettings)):

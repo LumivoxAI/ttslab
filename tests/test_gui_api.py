@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import tomllib
 import threading
 from typing import Any
 from pathlib import Path
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from tools.tts_gui import app as gui_app
 from tools.tts_gui.forms import QWEN_VOICE_DESIGN_MODEL
-from tools.tts_gui.results import Result, Settings, QwenVoiceDesignSettings
+from tools.tts_gui.results import Result, Settings, QwenVoiceDesignSettings, metadata
 from tools.tts_gui.controller import Attempt, Controller
 
 
@@ -32,6 +33,37 @@ def test_root_serves_dashboard_but_not_python_sources(tmp_path: Path, monkeypatc
         assert not state["defaults"]["rvc_enabled"] and state["options"]["rvc_error"]
         assert not state["options"]["rvc_available"]
         assert state["defaults"]["voice_design"]["model_path"] == QWEN_VOICE_DESIGN_MODEL
+
+
+def test_fish_replay_preserves_seed_and_raw_text_without_reference(tmp_path: Path) -> None:
+    config = gui_app._make_config(tmp_path, {"backend": "fish", "model_path": "/untrusted", "max_chars": 50})
+    values = {"seed": 2**32 - 1, "temperature": 0.55, "top_p": 1, "repetition_penalty": 1.15}
+    generation = gui_app._generation(values, config)
+    result = Result("Сирена, 5 минут!", config, bytes(44100), 44100, 1, 1, None, False, generation=generation)
+    entry = gui_app._result(result, (None, None))
+    assert gui_app._make_config(tmp_path, entry["settings"]) == config
+    assert entry["generation"] == values
+    export = tomllib.loads(metadata(result).decode())
+    assert export["model"]["model_path"] == str(tmp_path / "model/fish-speech/fish-speech-1.5")
+    assert export["generation"] == values and export["text"] == result.text
+    assert not export["text_preparation"]["external_preparation"] and "reference" not in export["model"]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("seed", True),
+        ("seed", 2**32),
+        ("temperature", 0),
+        ("top_p", 1.1),
+        ("repetition_penalty", 2),
+        ("temperature", float("nan")),
+    ],
+)
+def test_fish_rejects_invalid_sampling_before_loading(tmp_path: Path, field: str, value: float) -> None:
+    config = gui_app._make_config(tmp_path, {"backend": "fish"})
+    with pytest.raises(ValueError, match=field):
+        gui_app._generation({field: value}, config)
 
 
 def test_voice_design_config_has_no_reference_and_accepts_raw_instruction(tmp_path: Path) -> None:

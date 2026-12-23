@@ -134,6 +134,16 @@ texts. Talker settings do not make predictor output deterministic. Avoid unrelat
 concurrent sampling on the same GPU. Both stream to the worker;
 playback waits for completion. New Qwen settings replace the previous Qwen instance.
 
+### Fish Speech 1.5
+
+For [spoken wake-word trials](../llm/lumivox-ttslab/references/gui.md#minimize-singing-in-spoken-wake-word-examples), compare the same text and seed across settings. Mark clear singing separately from unusual spoken delivery. The defaults are not a validated singing filter.
+
+Fish is an experimental checkout-only mode for manual local noncommercial listening, not a public or consumer TTSlab API. Do not train on, upload or redistribute its code, weights or generated audio. License attribution and ambiguity are handled in the local repository research record; this guide intentionally does not link that record. Fish takes raw text directly, without normalization, accenting or reference input. It may sing, and no singing filter or quality guarantee is provided.
+
+Run `just fish-setup` to explicitly provision the verified upstream v1.5.0 source and extra runtime dependencies under `model/fish-speech/runtime/`, and verified HF weights under `model/fish-speech/fish-speech-1.5/` in the default shared data root. To use another root, pass `just fish-setup --data /path/to/data`. There are no implicit downloads. Then run `just gui` as usual, in the same GUI environment; select Fish. It requires CUDA and uses BF16. Each generation returns one complete mono 44.1 kHz S16LE clip; no streaming or CPU mode.
+
+The text limit is 1–600 characters. Defaults: seed 42, temperature 0.6, top-p 0.9 and repetition penalty 1.2. Seed is uint32 or browser-random; temperature and repetition penalty are strictly in (0, 2), and top-p is in (0, 1]. Upstream generation is capped at 1024 new tokens. A seed supports replay but does not identify a guaranteed voice. Runtime inference runs in a separate resident subprocess.
+
 ### Qwen VoiceDesign in the listening tool
 
 Select the VoiceDesign mode to use the local
