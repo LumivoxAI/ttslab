@@ -14,13 +14,13 @@ from lumivox_core.logger import Logger
 from lumivox_ttslab import Reading, SpeechStream, SpeechPipeline, RussianPronunciation
 from lumivox_ttslab.f5 import F5TTS, F5Generation
 from lumivox_ttslab.rvc import RVC, Precision
+from lumivox_ttslab.fish import FishError, FishSpeechTTS, FishGeneration
 from lumivox_ttslab.qwen import QwenTTS, QwenGeneration, QwenVoiceDesignTTS
 from lumivox_ttslab.accent import RussianAccent
 from lumivox_ttslab.silero import SileroTTS
 from lumivox_ttslab.normalization import NormalizedText, RussianNormalizer
 from lumivox_ttslab.pronunciation import Pronunciation
 
-from .fish import FishError, FishSpeech, FishGeneration
 from .results import (
     Config,
     Result,
@@ -104,7 +104,7 @@ class Snapshot:
 @dataclass(slots=True)
 class _Instance:
     settings: Config
-    model: SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | FishSpeech | _Pipeline
+    model: SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | FishSpeechTTS | _Pipeline
     english_loaded: bool
     warnings: tuple[str, ...]
 
@@ -116,9 +116,9 @@ class _Instance:
         cancel: threading.Event | None = None,
         reference_text: str | Reading = "",
     ) -> Generator[bytes]:
-        if isinstance(self.model, FishSpeech):
+        if isinstance(self.model, FishSpeechTTS):
             assert isinstance(text, str) and isinstance(generation, FishGeneration)
-            yield self.model.synthesize(text, generation)
+            yield self.model.synthesize(text, generation=generation)
         elif isinstance(self.model, QwenVoiceDesignTTS):
             assert isinstance(config, QwenVoiceDesignSettings) and isinstance(text, str)
             yield from self.model.synthesize(
@@ -227,7 +227,7 @@ class Controller:
                 instance, setup_s = self._get_instance(config, attempt)
                 reading = (
                     None
-                    if isinstance(instance.model, (_Pipeline, QwenVoiceDesignTTS, FishSpeech))
+                    if isinstance(instance.model, (_Pipeline, QwenVoiceDesignTTS, FishSpeechTTS))
                     else instance.model.prepare(target)
                 )
                 effective = reading.text if reading is not None else normalized
@@ -252,7 +252,7 @@ class Controller:
                 if isinstance(instance.model, _Pipeline):
                     blocks = self._pipeline_blocks(instance.model, attempt, segments, segment_readings)
                 else:
-                    if isinstance(instance.model, (QwenVoiceDesignTTS, FishSpeech)):
+                    if isinstance(instance.model, (QwenVoiceDesignTTS, FishSpeechTTS)):
                         blocks = instance.blocks(attempt.text, config, attempt.generation)
                     else:
                         assert reading is not None
@@ -563,9 +563,11 @@ class Controller:
             return _VoiceDesignKey(settings.model_path, settings.device)
         return settings
 
-    def _construct(self, settings: Config) -> SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | FishSpeech | _Pipeline:
+    def _construct(
+        self, settings: Config
+    ) -> SileroTTS | QwenTTS | QwenVoiceDesignTTS | F5TTS | FishSpeechTTS | _Pipeline:
         if isinstance(settings, FishSettings):
-            return FishSpeech(settings.model_path, settings.device)
+            return FishSpeechTTS(settings.model_path, device=settings.device, mode="serial", logger=self._logger)
         if isinstance(settings, QwenSettings):
             return QwenTTS(
                 settings.model_path,

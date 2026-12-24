@@ -14,9 +14,9 @@ F5 and Qwen require their own local assets; see [F5](f5.md) and [Qwen](qwen.md).
 
 ## Fish Speech 1.5
 
-Fish is an experimental, checkout-only option for local noncommercial listening, not a TTSlab API backend. Fish Audio's [weights](https://huggingface.co/fishaudio/fish-speech-1.5/tree/275a984d33c33659e39eed41ff5bcd6e67517f4c) are CC BY-NC-SA 4.0. The [code license](https://github.com/fishaudio/fish-speech/blob/v1.5.0/LICENSE) and [upstream guide](https://github.com/fishaudio/fish-speech/blob/v1.5.0/docs/en/index.md) disagree. This workflow covers local evaluation only: no uploads, redistribution, corpus creation or training. Check downstream rights separately. There is no automatic singing filter.
+Fish Speech 1.5 in the GUI is an experimental, checkout-only serial listening lane. TTSlab also has a separately installed, opt-in offline API candidate generator; see the [consumer API guide](fish.md). The GUI does not expose that API's fixed-width batch mode. Fish Audio's [weights](https://huggingface.co/fishaudio/fish-speech-1.5/tree/275a984d33c33659e39eed41ff5bcd6e67517f4c) are CC BY-NC-SA 4.0. The [code license](https://github.com/fishaudio/fish-speech/blob/v1.5.0/LICENSE) and [upstream guide](https://github.com/fishaudio/fish-speech/blob/v1.5.0/docs/en/index.md) disagree. These notes cover local evaluation only: no uploads, redistribution, corpus creation or training. Check downstream rights separately. There is no automatic singing filter or automatic quality label.
 
-From the checkout, provision the pinned runtime and weights explicitly, then start the GUI as usual:
+From the checkout, provision the pinned upstream source and weights explicitly, then start the GUI as usual:
 
 ```sh
 just fish-setup
@@ -26,9 +26,9 @@ just fish-setup --data /path/to/data
 just gui --data /path/to/data
 ```
 
-Setup installs verified upstream v1.5.0 code and its extra dependencies under `model/fish-speech/runtime/`, plus verified Hugging Face weights under `model/fish-speech/fish-speech-1.5/` in the selected data root. It does not download implicitly. `just gui` uses the same checkout environment as usual; no separate GUI environment is needed.
+The `[fish]` extra provides all Python dependencies; setup places the verified upstream v1.5.0 source under `model/fish-speech/runtime/fish-speech-1.5.0/` and verified Hugging Face weights under `model/fish-speech/fish-speech-1.5/` in the selected data root. The CLI module requires `--data`; the checkout recipe chooses the data root for its caller. No dependency overlay or additional `uv pip install` is needed. `just gui` uses the checkout environment as usual; no separate GUI environment is needed.
 
-Select Fish and enter raw text. It produces one complete mono 44.1 kHz S16LE clip on CUDA in BF16, with no reference input or text-preparation stages. The text limit is 1–600 characters. Defaults are seed 42, temperature 0.6, top-p 0.9 and repetition penalty 1.2; seed accepts uint32 values or browser-random seed selection, and the other controls are bounded to temperature and repetition penalty strictly between 0 and 2, and top-p in (0, 1]. Upstream generation is capped at 1024 new tokens. A seed is a replay setting, not a voice identity guarantee. The runtime runs in a separate resident subprocess; changing settings or running another backend does not make Fish CPU-capable. Use only a compatible CUDA GPU.
+Select Fish and enter raw text. This GUI uses the serial lane and produces one complete mono 44.1 kHz S16LE clip on CUDA in BF16, with no reference input or text-preparation stages. The text limit is 1–600 characters. It does not expose `synthesize_batch`; consumer API batch mode is a separate experimental lane, not the GUI execution path. Defaults are seed 42, temperature 0.6, top-p 0.9 and repetition penalty 1.2; seed accepts uint32 values or browser-random seed selection, and the other controls are bounded to temperature and repetition penalty strictly between 0 and 2, and top-p in (0, 1]. Upstream generation is capped at 1024 new tokens. A seed is a replay setting, not a voice identity guarantee. The runtime runs in a separate resident subprocess; changing settings or running another backend does not make Fish CPU-capable. Use only a compatible CUDA GPU.
 
 ### Minimize singing in spoken wake-word examples
 

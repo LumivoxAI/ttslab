@@ -20,11 +20,11 @@ from lumivox_core.logger import LoggingConfig, get_logger, shutdown_logging, con
 from lumivox_ttslab import Reading
 from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.rvc import Precision, VoiceInfo, list_voices, default_voice
+from lumivox_ttslab.fish import FishGeneration
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
 from lumivox_ttslab.pronunciation import Stress
 
-from .fish import FishGeneration
 from .forms import (
     QWEN_MODEL,
     DEFAULT_REFERENCE,

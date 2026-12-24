@@ -4,7 +4,7 @@
 
 Install TTSlab into the consuming uv project from your trusted package or deployment source; inference extras are selected in the project environment. Runtime model files are supplied separately from a trusted deployment, never from this documentation or an automatic download. Consumer RVC setup needs no repository checkout.
 
-For interactive A/B listening from the checkout, use the [local comparison tool](development.md#listening-tool). Experimental Fish Speech 1.5 is available there only for manual local noncommercial listening after explicit `just fish-setup`; it is not a consumer or public API backend.
+For interactive A/B listening from the checkout, use the [local comparison tool](development.md#listening-tool). The checkout-only Fish GUI is a serial listening lane. An opt-in consumer API can also generate offline candidates; see [Fish Speech 1.5](#generate-offline-candidates-with-fish-speech-15).
 
 ## Write a PCM WAV
 
@@ -46,6 +46,43 @@ before rounding to nearest, ties to even. No compression. Boost is capped at
 +12 dB and disabled below −50 LUFS. Measurable clips are attenuated if necessary
 to keep sample peaks ≤ −1 dBFS, not a true-peak guarantee. Check the achieved
 level: limits, quantization and gating can prevent an exact match.
+
+## Generate offline candidates with Fish Speech 1.5
+
+Fish Speech 1.5 is an **opt-in offline candidate generator**, separate from the checkout-only listening GUI. Install the trusted TTSlab package in the consuming uv project; no TTSlab checkout or GUI is required:
+
+```sh
+uv add '/path/to/ttslab[fish]'
+uv run python -m lumivox_ttslab.fish_setup --data /data
+```
+
+Use a native BF16 NVIDIA GPU with a CUDA 12.8 compatible driver. Replace `/data` with your data root. Fish Speech 1.5 is from Fish Audio. The `[fish]` extra supplies all Python dependencies; there is no separate dependency overlay or `uv pip install` step. Provision explicitly from a trusted source. For this example the model directory is `/data/model/fish-speech/fish-speech-1.5/`, and the worker executes trusted Python code from `/data/model/fish-speech/runtime/fish-speech-1.5.0/` (upstream source). The module CLI requires `--data`; both `uv run python -m lumivox_ttslab.fish_setup --data /data` and the installed `fish-setup --data /data` console command are available. Setup downloads only the pinned upstream source and model weights; it does not fetch files implicitly during synthesis. Review the [upstream v1.5.0 code license](https://github.com/fishaudio/fish-speech/blob/v1.5.0/LICENSE), [upstream guide](https://github.com/fishaudio/fish-speech/blob/v1.5.0/docs/en/index.md), and [pinned model files](https://huggingface.co/fishaudio/fish-speech-1.5/tree/275a984d33c33659e39eed41ff5bcd6e67517f4c) before use: the upstream code license and guide disagree, and weights are CC BY-NC-SA 4.0. No permission to use generated output, voice material or prompts for a particular purpose is implied. Keep inputs, outputs and derived material local unless you have separate authorization.
+
+```python
+from pathlib import Path
+from lumivox_ttslab.fish import FishError, FishGeneration, FishSpeechTTS
+
+model = Path("/data/model/fish-speech/fish-speech-1.5")
+with FishSpeechTTS(model, device="cuda", mode="batch") as tts:
+    pcm = tts.synthesize("Сирена. Включи свет.",
+                         generation=FishGeneration(seed=42))
+    assert tts.sample_rate == 44100 and pcm and len(pcm) % 2 == 0
+    texts = ["Сирена.", "Сирена. Включи свет."]
+    profiles = [FishGeneration(seed=43), FishGeneration(seed=44)]
+    for i, item in enumerate(tts.synthesize_batch(texts, generation=profiles)):
+        if isinstance(item, FishError):
+            print(i, str(item))
+        else:
+            print(i, len(item) // 2, "samples")
+```
+
+`FishSpeechTTS(model: str | Path, *, device="cuda", mode="batch"|"serial", logger=None)` is a context manager; `close()` is idempotent. `FishSpeechTTS`, `FishGeneration` and `FishError` are exported from `lumivox_ttslab.fish`. It returns mono 44.1 kHz S16LE PCM bytes and does not play or write audio. `FishGeneration` defaults to seed 42, temperature 0.6, top-p 0.9 and repetition penalty 1.2; temperature and repetition penalty are strictly between 0 and 2, top-p is in (0, 1], and seed is uint32. Choose and record seeds explicitly. A seed is a replay input, not a speaker identity or guarantee of identical audio across modes, batch widths or runtime changes.
+
+`mode="serial"` is the original GUI-like single-call lane. `mode="batch"` is an experimental fixed-width-16 CUDA-graph lane; it groups only compatible prompt lengths and sampling settings (seed is independent per item). `synthesize_batch(texts, *, generation=...)` preserves order for 1–256 items. Pass one `FishGeneration` to broadcast settings or one per text; a settings sequence must match the text count. A failed item is returned as `FishError`, not silently replaced. Batch constraints: each trimmed raw text is 1–600 characters, and text plus prompt must fit within 128 encoded positions. Serial retains the 1–600 raw-character limit without this 128-position batch limit. Both cap generation at 1024 new tokens. Input errors raise `ValueError` before inference; single-call failed audio raises `FishError`.
+
+Batch throughput is conditional on GPU, prompt lengths, grouping, and workload; do not assume faster output for every call or extrapolate pilot throughput. Batch and serial exact audio can differ even with the same seed. The API does not automatically label quality, verify words, detect singing, or guarantee speech, natural prosody, correct stress, command onset, identity, or equivalence to another engine. The caller must screen candidates and audit both accepted and rejected clips by ear. A worker failure or GPU exhaustion aborts the call; correct the cause and recreate the instance. Check command wording, omissions, onset/clipping and unrelated or negative prompts for false activations; keep negative examples distinct from positive calls. Keep spoken prosody and singing distinct; ASR match, pitch or waveform diversity alone is not acceptance. Do not treat generated clips as ground truth or automatically label them for training. Avoid selective retries and report failures and unclear cases.
+
+Fish may sing even for spoken commands; a small local listening review found two-sentence punctuation often helped, but this is not a guaranteed remedy and changes timing/context. For task-specific listening guidance and the GUI's serial-only behavior, see the [Fish GUI and QC notes](../llm/lumivox-ttslab/references/gui.md#fish-speech-15).
 
 ## Synthesize Russian speech with F5-TTS
 

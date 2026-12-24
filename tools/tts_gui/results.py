@@ -23,10 +23,9 @@ from lumivox_ttslab import (
 )
 from lumivox_ttslab.f5 import F5Generation
 from lumivox_ttslab.rvc import Precision
+from lumivox_ttslab.fish import MAX_TOKENS, FishGeneration
 from lumivox_ttslab.qwen import QwenGeneration
 from lumivox_ttslab.silero import EN_VOICES, RU_VOICES
-
-from .fish import MAX_TOKENS, FishGeneration
 
 _VERSION = version("lumivox-ttslab")
 

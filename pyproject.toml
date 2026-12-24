@@ -54,6 +54,27 @@ rvc = [
     "numpy>=2,<3",
     "soxr>=1,<2",
 ]
+fish = [
+    "click>=8,<9",
+    "einops==0.8.2",
+    "einx==0.3.0",
+    "hydra-core==1.3.2",
+    "lightning==2.6.6",
+    "librosa==1.1.0",
+    "loguru==0.8.0",
+    "loralib==0.1.2",
+    "natsort==8.4.0",
+    "numpy>=2,<3",
+    "omegaconf==2.3.0",
+    "rich>=13,<15",
+    "soundfile>=0.13,<1",
+    "tiktoken==0.14.0",
+    "tqdm>=4.70,<5",
+    "torch==2.10.0",
+    "torchaudio==2.10.0",
+    "transformers==5.15.1",
+    "vector-quantize-pytorch==1.14.24",
+]
 rvc-index = ["faiss-cpu==1.16.1"]
 silero = ["torch==2.10.0", "numpy>=2,<3"]
 
@@ -116,6 +137,9 @@ disallow_subclassing_any = false
 disallow_untyped_defs = false
 disallow_untyped_calls = false
 warn_return_any = false
+
+[project.scripts]
+fish-setup = "lumivox_ttslab.fish_setup:main"
 
 [project.urls]
 Homepage = "https://github.com/LumivoxAI/ttslab"
